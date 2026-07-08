@@ -1,0 +1,49 @@
+# Next.js build output
+.next/
+out/
+build/
+
+# Dependency directories
+node_modules/
+jspm_packages/
+web_modules/
+
+# Python Virtual Environment
+venv/
+.venv/
+env/
+__pycache__/
+*.pyc
+
+# Local env files (highly sensitive)
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+.env*.local
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# User uploads & workspace scratch
+uploads/
+scratch/
+*.tar.gz
+*.zip
+
+# Log files
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+*.log
+
+# TypeScript build info
+tsconfig.tsbuildinfo
+
+# Large local LLM models
+public/models/
+*.gguf
+*.task
+

@@ -1,0 +1,4 @@
+poledoc-core
+fastapi
+uvicorn
+python-multipart

@@ -1,0 +1,15 @@
+CREATE TABLE IF NOT EXISTS topics (
+  id SERIAL PRIMARY KEY,
+  uid VARCHAR(64) UNIQUE NOT NULL,
+  name VARCHAR(255) NOT NULL,
+  type VARCHAR(16) NOT NULL DEFAULT 'topic',
+  parent_id INTEGER REFERENCES topics(id) ON DELETE CASCADE,
+  color VARCHAR(16) DEFAULT '#3b82f6',
+  path TEXT NOT NULL,
+  expanded BOOLEAN DEFAULT true,
+  sort_order INTEGER DEFAULT 0,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_topics_parent ON topics(parent_id);
