@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { aiService } from '@/services/ai.service';
 import { poledocService } from '@/services/poledoc.service';
 import pool from '@/lib/db';
+import { updateUserMemory } from '@/services/memory.service';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -133,6 +134,17 @@ export async function POST(req: NextRequest) {
                 'INSERT INTO tutor_messages (session_id, role, content, thinking, source) VALUES ($1, $2, $3, $4, $5)',
                 [sessId, 'assistant', cleanContent, thinking || null, 'cloud']
               );
+
+              // Persist learner memory in background (fail-soft — never breaks chat).
+              try {
+                const exchange = [
+                  `User: ${lastMessage}`,
+                  `Assistant: ${cleanContent}`,
+                ].join('\n\n');
+                await updateUserMemory(1, exchange, mode, soulId);
+              } catch (memErr) {
+                console.warn('[Memory] end-of-session update skipped:', memErr);
+              }
             }
           }
 
