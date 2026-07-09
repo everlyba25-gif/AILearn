@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { aiService } from '@/services/ai.service';
+import { aiServerService } from '@/services/ai.service.server';
 import { poledocService } from '@/services/poledoc.service';
 import pool from '@/lib/db';
 import { updateUserMemory } from '@/services/memory.service';
@@ -89,7 +89,7 @@ export async function POST(req: NextRequest) {
     }
 
     // 3. Obtain LLM stream
-    const llmStream = await aiService.chatWithTutorStream(
+    const llmStream = await aiServerService.chatWithTutorStream(
       dbHistory,
       mode,
       soulId,
