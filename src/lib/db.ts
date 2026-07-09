@@ -40,6 +40,16 @@ const initDb = async () => {
       ALTER TABLE documents ADD COLUMN IF NOT EXISTS topic_id INTEGER REFERENCES topics(id) ON DELETE SET NULL;
     `);
 
+    // Persistent memory: one row per user_id, data JSONB holds profile + summary
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS user_memory (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER NOT NULL DEFAULT 1 UNIQUE,
+        data JSONB NOT NULL DEFAULT '{}'::jsonb,
+        updated_at TIMESTAMPTZ DEFAULT NOW()
+      );
+    `);
+
     console.log('✅ Tutor session & message tables initialized successfully.');
   } catch (error) {
     console.error('❌ Failed to initialize tutor database tables:', error);
