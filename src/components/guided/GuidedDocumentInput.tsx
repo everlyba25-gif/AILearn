@@ -450,7 +450,7 @@ export default function GuidedDocumentInput({ value, onChange }: GuidedDocumentI
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
           <MarkdownEditor value={value || SAMPLE_MARKDOWN} onChange={onChange} />
           <p style={{ fontSize: '12px', color: 'var(--text-dim)', margin: 0 }}>
-            Soạn thảo hoặc dán nội dung tài liệu. Nhấn "Phân tích" để chia nhỏ thành thẻ kiến thức.
+            Soạn thảo hoặc dán nội dung tài liệu. Nhấn &quot;Phân tích&quot; để chia nhỏ thành thẻ kiến thức.
           </p>
         </div>
       )}

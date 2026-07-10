@@ -1512,7 +1512,7 @@ export default function DocumentHub({ initialProjects, defaultProjectId }: Docum
                   <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '48px 0', color: s.gray500 }}>
                     <Maximize2 size={64} style={{ marginBottom: 16 }} />
                     <p style={{ fontSize: 18 }}>Hãy bắt đầu đặt câu hỏi</p>
-                    <p style={{ fontSize: 14, marginTop: 8 }}>Ví dụ: "Tóm tắt nội dung các tài liệu"</p>
+                    <p style={{ fontSize: 14, marginTop: 8 }}>Ví dụ: &quot;Tóm tắt nội dung các tài liệu&quot;</p>
                   </div>
                 )}
 

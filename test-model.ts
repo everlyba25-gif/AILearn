@@ -1,4 +1,4 @@
-import { aiService } from './src/services/ai.service';
+import { aiServerService } from './src/services/ai.service.server';
 // @ts-expect-error - dotenv may not have type declarations installed
 import * as dotenv from 'dotenv';
 
@@ -18,7 +18,7 @@ async function testModel() {
   try {
     console.log('Đang gửi yêu cầu tới AI...');
     const startTime = Date.now();
-    const response = await aiService.chatWithTutor(testMessages, 'animator', 'tutor_deep_think', false);
+    const response = await aiServerService.chatWithTutor(testMessages, 'animator', 'tutor_deep_think', false);
     const duration = (Date.now() - startTime) / 1000;
 
     console.log(`\nKết quả sau ${duration} giây:`);

@@ -58,26 +58,7 @@ export default function MarkdownRenderer({ content, onSwitchMode }: MarkdownRend
     fetchChunk();
   }, [activeChunkId]);
 
-  // Trigger MathJax typesetting whenever content changes
-  useEffect(() => {
-    let timeoutId: NodeJS.Timeout;
 
-    const renderMath = () => {
-      if (typeof window !== 'undefined' && window.MathJax && window.MathJax.typesetPromise && containerRef.current) {
-        window.MathJax.typesetPromise([containerRef.current]).catch((err: any) => 
-          console.warn('MathJax typesetting failed:', err)
-        );
-      } else if (typeof window !== 'undefined' && window.MathJax) {
-        // If MathJax exists but functions aren't ready yet, retry in 500ms
-        timeoutId = setTimeout(renderMath, 500);
-      }
-    };
-
-    renderMath();
-    return () => {
-      if (timeoutId) clearTimeout(timeoutId);
-    };
-  }, [content]);
 
   // Pre-process content to fix incorrect math delimiters from AI and map [Chunk id] citations
   const processedContent = useMemo(() => {
@@ -88,7 +69,7 @@ export default function MarkdownRenderer({ content, onSwitchMode }: MarkdownRend
       .replace(/\\\(/g, '$')
       .replace(/\\\)/g, '$')
       .replace(/(?:\n|^)\[\s*([\s\S]*?(\\|\^|\{|\}|_|\w+\s*=)[\s\S]*?)\s*\](?:\n|$)/g, '\n$$$$$1$$$$\n')
-      .replace(/(?:~~~|```)(animator|quiz|mode_suggestion)\s*({[\s\S]*?})\s*(?:~~~|```)/g, '\n```$1\n$2\n```\n');
+      .replace(/(?:~~~|```)(animator|quiz|mode_suggestion|web_search)\s*({[\s\S]*?})\s*(?:~~~|```)/g, '\n```$1\n$2\n```\n');
 
     // Parse [Chunk 123, 456], [Chunk 123], chunk 123, Chunk:123 pattern into citations like [1](chunk:123)
     const chunkMap = new Map<string, number>();
@@ -141,14 +122,19 @@ export default function MarkdownRenderer({ content, onSwitchMode }: MarkdownRend
             if (!inline && lang === 'mode_suggestion') {
               try {
                 const data = JSON.parse(codeContent);
-                return <IntentMismatchCard 
-                  suggestedMode={data.suggestedMode} 
-                  reason={data.reason} 
-                  onSwitch={(mode) => onSwitchMode?.(mode)} 
+                return <IntentMismatchCard
+                  suggestedMode={data.suggestedMode}
+                  reason={data.reason}
+                  onSwitch={(mode) => onSwitchMode?.(mode)}
                 />;
               } catch (e) {
                 return null;
               }
+            }
+
+            if (!inline && lang === 'web_search') {
+              // The web_search block drives the client fetch; do not render it as text.
+              return null;
             }
 
             if (!inline && lang === 'quiz') {
