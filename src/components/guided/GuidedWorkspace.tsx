@@ -5,7 +5,6 @@ import { Sparkles, Loader2 } from 'lucide-react';
 import { aiService, GuidedAnalysis } from '@/services/ai.service';
 import GuidedCard from '@/components/guided/GuidedCard';
 import GuidedDocumentInput from '@/components/guided/GuidedDocumentInput';
-import { SOUL_TEMPLATES } from '@/lib/agents/templates';
 
 interface GuidedWorkspaceProps {
   /** Optional custom header; defaults handled by parent layouts */
@@ -18,7 +17,7 @@ export default function GuidedWorkspace({ soulId, compact = false }: GuidedWorks
   const [analysis, setAnalysis] = useState<GuidedAnalysis | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const activeSoul = soulId || SOUL_TEMPLATES[0].id;
+  const activeSoul = soulId || 'socratic';
 
   const handleAnalyze = async () => {
     const trimmed = text.trim();
@@ -110,7 +109,7 @@ export default function GuidedWorkspace({ soulId, compact = false }: GuidedWorks
           color: 'var(--text-dim)',
           fontSize: '14px'
         }}>
-          Nhấn "Phân tích" để chia nhỏ tài liệu thành các thẻ kiến thức dễ học. Bạn có thể soạn thảo hoặc chọn từ kho tài liệu.
+          Nhấn &quot;Phân tích&quot; để chia nhỏ tài liệu thành các thẻ kiến thức dễ học. Bạn có thể soạn thảo hoặc chọn từ kho tài liệu.
         </div>
       )}
     </div>

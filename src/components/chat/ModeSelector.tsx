@@ -1,7 +1,8 @@
 'use client';
 
 import React from 'react';
-import { MessageSquare, Zap, BookOpen, Search, Variable, Menu, Plus } from 'lucide-react';
+import { MessageSquare, Zap, BookOpen, Search, Variable, Layers, Menu, Plus } from 'lucide-react';
+import { capabilityRegistry, type BaseCapability } from '../../services/capability-registry.service';
 
 interface ModeSelectorProps {
   currentMode: string;
@@ -10,19 +11,58 @@ interface ModeSelectorProps {
   onNewSessionClick?: () => void;
 }
 
+/**
+ * Safe source of truth for the 6 mode ids, icons and labels. The UI must ALWAYS
+ * render all six modes even when the capability registry is empty at runtime
+ * (capabilities self-register and nothing registers them in production yet).
+ */
+const BASE_MODES: { id: string; icon: React.ReactNode; label: string }[] = [
+  { id: 'chat', icon: <MessageSquare size={18} />, label: 'Chat' },
+  { id: 'solve', icon: <Zap size={18} />, label: 'Solve' },
+  { id: 'quiz', icon: <BookOpen size={18} />, label: 'Quiz' },
+  { id: 'research', icon: <Search size={18} />, label: 'Research' },
+  { id: 'animator', icon: <Variable size={18} />, label: 'Animator' },
+  { id: 'deep-solve', icon: <Layers size={18} />, label: 'Deep Solve' },
+];
+
+/** Maps a UI mode id to its capability id in the registry. */
+const MODE_TO_CAPABILITY: Record<string, string> = {
+  'deep-solve': 'deep_solve',
+  chat: 'chat',
+};
+
+/** A mode enriched with its Level-0 progressive-disclosure metadata (if any). */
+export interface ResolvedMode {
+  id: string;
+  icon: React.ReactNode;
+  label: string;
+  name?: string;
+  description?: string;
+}
+
+/**
+ * Pure helper: start from the 6 hardcoded modes and enrich each with the matching
+ * capability's name/description (Level-0 progressive disclosure) when one is
+ * registered. NEVER drops a mode — the fallback keeps all six rendering.
+ * Pass `capabilities` explicitly to test without touching the global singleton.
+ */
+export function resolveModes(
+  capabilities: BaseCapability[] = capabilityRegistry.list(),
+): ResolvedMode[] {
+  const byCapabilityId = new Map(capabilities.map((c) => [c.id, c]));
+  return BASE_MODES.map((m) => {
+    const cap = byCapabilityId.get(MODE_TO_CAPABILITY[m.id] ?? m.id);
+    return cap ? { ...m, name: cap.name, description: cap.description } : { ...m };
+  });
+}
+
 export default function ModeSelector({
   currentMode,
   setMode,
   onHistoryClick,
   onNewSessionClick,
 }: ModeSelectorProps) {
-  const modes = [
-    { id: 'chat', icon: <MessageSquare size={18}/>, label: 'Chat' },
-    { id: 'solve', icon: <Zap size={18}/>, label: 'Solve' },
-    { id: 'quiz', icon: <BookOpen size={18}/>, label: 'Quiz' },
-    { id: 'research', icon: <Search size={18}/>, label: 'Research' },
-    { id: 'animator', icon: <Variable size={18}/>, label: 'Animator' },
-  ];
+  const modes = resolveModes();
 
   return (
     <div style={{

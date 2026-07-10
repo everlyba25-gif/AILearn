@@ -1,0 +1,180 @@
+'use client';
+
+import React, { useState } from 'react';
+import { renderWordDiff } from '@/lib/text-diff';
+
+export type EditAction = 'rewrite' | 'shorten' | 'expand';
+
+const ACTIONS: { id: EditAction; label: string }[] = [
+  { id: 'rewrite', label: '✍️ Rewrite' },
+  { id: 'shorten', label: '⤵ Shorten' },
+  { id: 'expand', label: '⤴ Expand' },
+];
+
+type Phase = 'idle' | 'editing' | 'preview' | 'error';
+
+interface SurgicalEditProps {
+  /** The text the user selected in the editor. */
+  sourceText: string;
+  /** Full current document content (for diff context). */
+  currentContent: string;
+  /** Called with the accepted edited text (already replaced into content by parent). */
+  onAccept: (editedText: string) => void;
+  /** Called when the user rejects the suggestion. */
+  onReject: () => void;
+}
+
+/**
+ * Surgical editing: select text -> choose an action -> stream the edit from the
+ * EditAgent API -> show a word-level diff (green additions / red removals) ->
+ * accept (replace) or reject (keep original). Non-destructive: the parent keeps
+ * the original until accept.
+ */
+export function SurgicalEdit({
+  sourceText,
+  currentContent,
+  onAccept,
+  onReject,
+}: SurgicalEditProps) {
+  const [phase, setPhase] = useState<Phase>('idle');
+  const [edited, setEdited] = useState('');
+  const [error, setError] = useState('');
+
+  const run = async (action: EditAction) => {
+    if (!sourceText) return;
+    setPhase('editing');
+    setError('');
+    setEdited('');
+    try {
+      const { coWriterClient } = await import('@/lib/co-writer-client');
+      await coWriterClient.edit({ text: sourceText, action }, (chunk) => {
+        setEdited((prev) => prev + chunk);
+      });
+      setPhase('preview');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Edit failed');
+      setPhase('error');
+    }
+  };
+
+  if (!sourceText) {
+    return (
+      <div style={{ fontSize: '12px', color: 'var(--text-dim)', padding: '4px 0 12px' }}>
+        Chọn văn bản để chỉnh sửa phẫu thuật.
+      </div>
+    );
+  }
+
+  if (phase === 'idle') {
+    return (
+      <div style={{ display: 'flex', gap: '6px', marginBottom: '12px', flexWrap: 'wrap' }}>
+        {ACTIONS.map((a) => (
+          <button
+            key={a.id}
+            onClick={() => run(a.id)}
+            className="glass"
+            style={btnStyle}
+          >
+            {a.label}
+          </button>
+        ))}
+        <span style={{ fontSize: '11px', color: 'var(--text-dim)', alignSelf: 'center' }}>
+          “{sourceText.slice(0, 28)}…”
+        </span>
+      </div>
+    );
+  }
+
+  if (phase === 'editing') {
+    return <div style={boxStyle}>⏳ Đang chỉnh sửa…</div>;
+  }
+
+  if (phase === 'error') {
+    return (
+      <div style={{ ...boxStyle, borderColor: 'var(--danger, #e5484d)' }}>
+        ⚠️ {error}
+        <button onClick={onReject} style={{ ...btnStyle, marginLeft: '8px' }}>
+          Đóng
+        </button>
+      </div>
+    );
+  }
+
+  // preview
+  return (
+    <div style={{ ...boxStyle, display: 'block' }}>
+      <div style={{ fontSize: '12px', fontWeight: 600, marginBottom: '6px' }}>Xem trước thay đổi</div>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+        <div style={paneStyle}>
+          <div style={paneLabel}>Gốc</div>
+          <div dangerouslySetInnerHTML={{ __html: renderWordDiff(sourceText, edited).original }} />
+        </div>
+        <div style={paneStyle}>
+          <div style={paneLabel}>Đã sửa</div>
+          <div dangerouslySetInnerHTML={{ __html: renderWordDiff(sourceText, edited).edited }} />
+        </div>
+      </div>
+      <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
+        <button
+          onClick={() => {
+            onAccept(edited);
+            setPhase('idle');
+            setEdited('');
+          }}
+          style={{ ...btnStyle, background: 'var(--accent)', color: 'white' }}
+        >
+          ✓ Chấp nhận
+        </button>
+        <button
+          onClick={() => {
+            onReject();
+            setPhase('idle');
+            setEdited('');
+          }}
+          style={btnStyle}
+        >
+          ✕ Từ chối
+        </button>
+      </div>
+    </div>
+  );
+}
+
+const btnStyle: React.CSSProperties = {
+  padding: '6px 10px',
+  borderRadius: '8px',
+  border: '1px solid var(--border-glass)',
+  background: 'var(--bg-glass)',
+  color: 'var(--text)',
+  cursor: 'pointer',
+  fontSize: '12px',
+  fontWeight: 500,
+};
+
+const boxStyle: React.CSSProperties = {
+  border: '1px solid var(--border-glass)',
+  borderRadius: '10px',
+  padding: '10px',
+  marginBottom: '12px',
+  background: 'var(--bg-glass)',
+  fontSize: '13px',
+};
+
+const paneStyle: React.CSSProperties = {
+  border: '1px solid var(--border-glass)',
+  borderRadius: '8px',
+  padding: '8px',
+  background: 'var(--bg)',
+  fontSize: '12px',
+  whiteSpace: 'pre-wrap',
+};
+
+const paneLabel: React.CSSProperties = {
+  fontSize: '10px',
+  color: 'var(--text-dim)',
+  marginBottom: '4px',
+  textTransform: 'uppercase',
+  letterSpacing: '0.04em',
+};
+
+/** Word-level diff: mark removed words (red) and added words (green). */

@@ -4,13 +4,15 @@ import React, { useState, useRef, useEffect } from 'react';
 import Link from 'next/link';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Sparkles, User, Bell, Search, Settings, GraduationCap, Plus, FileText, ArrowLeft, ChevronDown, ChevronUp, Check, Copy, RefreshCw, Trash2, Shield, Cloud, Download, CheckCircle2, AlertTriangle, Menu } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
 import ModeSelector from '@/components/chat/ModeSelector';
 import ChatInput from '@/components/chat/ChatInput';
 import MarkdownRenderer from '@/components/chat/MarkdownRenderer';
+import WebSearchSources, { WebSearchState } from '@/components/chat/WebSearchSources';
 import MathAnimator from '@/components/workspace/MathAnimator';
 import DocumentHub from '@/components/documents/DocumentHub';
 import GuidedWorkspace from '@/components/guided/GuidedWorkspace';
-import { SOUL_TEMPLATES } from '@/lib/agents/templates';
+import SoulEditorModal from '@/components/workspace/SoulEditorModal';
 
 interface Message {
   id: number;
@@ -28,9 +30,17 @@ interface ChatSession {
   document_id: number | null;
 }
 
+interface SoulSummary {
+  id: string;
+  name: string;
+  avatar?: string;
+  description?: string;
+}
+
 export default function WebPage() {
   const [mode, setMode] = useState('chat');
-  const [currentSoul, setCurrentSoul] = useState(SOUL_TEMPLATES[0]);
+  const [souls, setSouls] = useState<SoulSummary[]>([]);
+  const [currentSoulId, setCurrentSoulId] = useState<string | null>(null);
 
   // Database session states
   const [currentSessionId, setCurrentSessionId] = useState<number | null>(null);
@@ -50,6 +60,8 @@ export default function WebPage() {
   // UI states
   const [showDocumentHub, setShowDocumentHub] = useState(false);
   const [showGuided, setShowGuided] = useState(false);
+  const [showSoulEditor, setShowSoulEditor] = useState(false);
+  const [editingSoulId, setEditingSoulId] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
   const scrollAreaRef = useRef<HTMLDivElement>(null);
   const [copiedId, setCopiedId] = useState<number | null>(null);
@@ -57,9 +69,33 @@ export default function WebPage() {
   const [isStreamingThinkingExpanded, setIsStreamingThinkingExpanded] = useState(true);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
+  // Web search state (drives the Sources panel above the assistant bubble)
+  const [webSearchState, setWebSearchState] = useState<WebSearchState | null>(null);
+  const pendingWebSearchRef = useRef<{ query: string } | null>(null);
+
   useEffect(() => {
     setMounted(true);
   }, []);
+
+  const loadSouls = async () => {
+    try {
+      const res = await fetch('/api/souls');
+      if (res.ok) {
+        const data = (await res.json()) as SoulSummary[];
+        setSouls(data);
+        if (!currentSoulId && data.length > 0) setCurrentSoulId(data[0].id);
+      }
+    } catch (err) {
+      console.error('Failed to load souls:', err);
+    }
+  };
+
+  useEffect(() => {
+    loadSouls();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const currentSoul: SoulSummary | undefined =
+    souls.find((s) => s.id === currentSoulId) ?? souls[0];
 
   const getDefaultGreeting = (targetMode: string): Message[] => {
     switch(targetMode) {
@@ -194,7 +230,7 @@ export default function WebPage() {
         body: JSON.stringify({
           messages: updatedMessages,
           mode,
-          soulId: currentSoul.id,
+          soulId: currentSoul?.id ?? '',
           projectId,
           documentId,
           topicId,
@@ -229,13 +265,16 @@ export default function WebPage() {
               const parsed = JSON.parse(dataStr);
               if (parsed.token) {
                 streamedResponse += parsed.token;
-                
+
+                // Detect a web_search intent block emitted by the LLM.
+                handleWebSearchIntent(streamedResponse);
+
                 let thinking = '';
-                let cleanContent = streamedResponse;
+                let cleanContent = stripWebSearchBlock(streamedResponse);
                 const thinkMatch = streamedResponse.match(/<think>([\s\S]*?)(<\/think>|$)/);
                 if (thinkMatch) {
                   thinking = thinkMatch[1];
-                  cleanContent = streamedResponse.replace(/<think>[\s\S]*?(<\/think>|$)/, '').trim();
+                  cleanContent = stripWebSearchBlock(streamedResponse).replace(/<think>[\s\S]*?(<\/think>|$)/, '').trim();
                 }
                 setThinkingText(thinking);
                 setAssistantText(cleanContent);
@@ -247,7 +286,17 @@ export default function WebPage() {
         }
       }
 
-      if (activeSessionId) {
+      // If the LLM requested a web search, perform it and run a follow-up pass.
+      const pending = pendingWebSearchRef.current;
+      if (pending) {
+        pendingWebSearchRef.current = null;
+        await runWebSearchFollowUp(
+          pending.query,
+          updatedMessages,
+          controller.signal,
+          { projectId, documentId, topicId, activeSessionId, soulId: currentSoul?.id ?? '' }
+        );
+      } else if (activeSessionId) {
         await handleLoadSession(activeSessionId);
       }
     } catch (err: any) {
@@ -272,6 +321,139 @@ export default function WebPage() {
     navigator.clipboard.writeText(text);
     setCopiedId(id);
     setTimeout(() => setCopiedId(null), 2000);
+  };
+
+  // ─── Web search helpers ──────────────────────────────────────────────────────
+
+  const WEB_SEARCH_RE = /```web_search\s*(\{[\s\S]*?\})\s*```/;
+
+  const stripWebSearchBlock = (text: string): string => text.replace(WEB_SEARCH_RE, '').trim();
+
+  /**
+   * Detect a web_search intent block in the streamed response and remember the
+   * query so we can run the search once the stream finishes. Only the first
+   * block is honored per turn.
+   */
+  const handleWebSearchIntent = (text: string) => {
+    if (pendingWebSearchRef.current) return;
+    const match = text.match(WEB_SEARCH_RE);
+    if (!match) return;
+    try {
+      const data = JSON.parse(match[1]);
+      const query = (data.query || '').toString().trim();
+      if (query) {
+        pendingWebSearchRef.current = { query };
+        setWebSearchState({ query, status: 'loading', results: [] });
+      }
+    } catch {
+      /* ignore malformed block */
+    }
+  };
+
+  /**
+   * Perform the web search via /api/web-search, then stream a follow-up chat
+   * pass with the retrieved web context inlined (so the LLM can answer with
+   * citations). Updates the same assistant bubble.
+   */
+  const runWebSearchFollowUp = async (
+    query: string,
+    baseMessages: Message[],
+    signal?: AbortSignal,
+    ctx?: { projectId?: number | null; documentId?: number | null; topicId?: number | null; activeSessionId?: number | null; soulId?: string | null }
+  ) => {
+    let searchResults: WebSearchState['results'] = [];
+    let webContext = '';
+
+    try {
+      const res = await fetch('/api/web-search', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          query,
+          platform: Capacitor.isNativePlatform() ? 'mobile' : 'web',
+        }),
+        signal,
+      });
+      if (res.ok) {
+        const data = await res.json();
+        searchResults = (data.results || []).map((r: any) => ({
+          title: r.title || r.url,
+          url: r.url,
+          snippet: r.snippet,
+        }));
+        const contents = (data.contents || []).filter((c: any) => c.content);
+        webContext = contents
+          .map((c: any) => `### Nguồn: ${c.title || c.url}\n${c.url}\n\n${c.content}`)
+          .join('\n\n---\n\n');
+      }
+    } catch (err) {
+      console.error('[web-search] follow-up search failed:', err);
+    }
+
+    setWebSearchState(
+      searchResults.length > 0
+        ? { query, status: 'done', results: searchResults, contentsCount: webContext ? 1 : 0 }
+        : { query, status: 'done', results: [] }
+    );
+
+    const followUpMessages = [
+      ...baseMessages,
+      { role: 'user', content: `[KẾT QUẢ WEB TRẢ VỀ TỪ TRUY VẤN: "${query}"]\n${webContext}\n\nHãy trả lời câu hỏi của người dùng dựa trên kết quả web trên, kèm theo trích dẫn nguồn dạng [tiêu đề](url). Nếu không có thông tin phù hợp, hãy nói rõ.` } as any,
+    ];
+
+    try {
+      const res = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: followUpMessages,
+          mode,
+          soulId: ctx?.soulId ?? currentSoul?.id ?? '',
+          projectId: ctx?.projectId ?? null,
+          documentId: ctx?.documentId ?? null,
+          topicId: ctx?.topicId ?? null,
+          sessionId: ctx?.activeSessionId ?? null,
+        }),
+        signal,
+      });
+
+      if (!res.ok) throw new Error('Follow-up stream failed');
+      const reader = res.body?.getReader();
+      const decoder = new TextDecoder('utf-8');
+      if (!reader) return;
+
+      let buffer = '';
+      let streamed = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+        for (const line of lines) {
+          const cleaned = line.trim();
+          if (!cleaned || !cleaned.startsWith('data: ')) continue;
+          try {
+            const parsed = JSON.parse(cleaned.slice(6));
+            if (parsed.token) {
+              streamed += parsed.token;
+              const clean = streamed.replace(/<think>[\s\S]*?(<\/think>|$)/, '').trim();
+              setAssistantText(clean);
+            }
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+    } catch (err: any) {
+      if (err?.name !== 'AbortError') {
+        console.error('[web-search] follow-up chat failed:', err);
+      }
+    } finally {
+      if (ctx?.activeSessionId) {
+        await handleLoadSession(ctx.activeSessionId);
+      }
+    }
   };
 
   const handleDeletePair = async (userMsgId: number, assistantMsgId: number) => {
@@ -366,23 +548,55 @@ export default function WebPage() {
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '28px', flex: 1 }}>
               <div>
-                <h3 style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-dim)', letterSpacing: '1px', marginBottom: '12px', textTransform: 'uppercase' }}>Gia sư</h3>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                  {SOUL_TEMPLATES.map(s => (
-                    <button
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
+                  <h3 style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-dim)', letterSpacing: '1px', textTransform: 'uppercase', margin: 0 }}>Gia sư</h3>
+                  <button
+                    onClick={() => { setEditingSoulId(null); setShowSoulEditor(true); }}
+                    title="Tạo gia sư mới"
+                    style={{
+                      background: 'rgba(124,77,255,0.15)', border: '1px solid rgba(124,77,255,0.3)',
+                      color: '#a78bfa', cursor: 'pointer',
+                      fontSize: '14px', lineHeight: 1, padding: '3px 8px',
+                      borderRadius: '8px', fontWeight: 700,
+                    }}
+                  >
+                    +
+                  </button>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                  {souls.map(s => (
+                    <div
                       key={s.id}
-                      onClick={() => setCurrentSoul(s)}
-                      style={{
-                        display: 'flex', alignItems: 'center', gap: '10px', width: '100%',
-                        padding: '10px 12px', borderRadius: '12px', border: 'none',
-                        background: currentSoul.id === s.id ? 'var(--bg-glass-active)' : 'transparent',
-                        color: currentSoul.id === s.id ? 'var(--accent)' : 'var(--text-main)',
-                        textAlign: 'left', cursor: 'pointer', fontSize: '14px'
-                      }}
+                      style={{ display: 'flex', alignItems: 'center', gap: '4px' }}
                     >
-                      <span style={{ fontSize: '16px' }}>{s.avatar}</span>
-                      <span style={{ fontWeight: currentSoul.id === s.id ? 600 : 500 }}>{s.name}</span>
-                    </button>
+                      <button
+                        onClick={() => setCurrentSoulId(s.id)}
+                        style={{
+                          flex: 1, display: 'flex', alignItems: 'center', gap: '10px',
+                          padding: '9px 10px', borderRadius: '10px', border: 'none',
+                          background: currentSoulId === s.id ? 'var(--bg-glass-active)' : 'transparent',
+                          color: currentSoulId === s.id ? 'var(--accent)' : 'var(--text-main)',
+                          textAlign: 'left', cursor: 'pointer', fontSize: '13px',
+                        }}
+                      >
+                        <span style={{ fontSize: '15px' }}>{s.avatar}</span>
+                        <span style={{ fontWeight: currentSoulId === s.id ? 600 : 500 }}>{s.name}</span>
+                      </button>
+                      <button
+                        onClick={() => { setEditingSoulId(s.id); setShowSoulEditor(true); }}
+                        title="Chỉnh sửza gia sư"
+                        style={{
+                          background: 'none', border: 'none',
+                          color: 'rgba(255,255,255,0.25)', cursor: 'pointer',
+                          padding: '6px', borderRadius: '8px', flexShrink: 0,
+                          transition: 'color 0.15s',
+                        }}
+                        onMouseEnter={e => (e.currentTarget.style.color = 'rgba(255,255,255,0.7)')}
+                        onMouseLeave={e => (e.currentTarget.style.color = 'rgba(255,255,255,0.25)')}
+                      >
+                        ✏️
+                      </button>
+                    </div>
                   ))}
                 </div>
               </div>
@@ -469,13 +683,19 @@ export default function WebPage() {
           <main className="web-main" style={{ position: 'relative' }}>
             <header style={{ padding: '20px 32px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-glass)' }}>
               <div>
-                <h1 style={{ fontSize: '20px', fontWeight: 700 }}>{currentSoul.name} Workspace</h1>
+                <h1 style={{ fontSize: '20px', fontWeight: 700 }}>{currentSoul?.name ?? 'Gia sư AI'} Workspace</h1>
                 <p style={{ fontSize: '12px', color: 'var(--text-dim)' }}>Đang nghiên cứu: Cơ bản về giải tích...</p>
               </div>
               <div style={{ display: 'flex', gap: '20px' }}>
                 <button style={{ background: 'none', border: 'none', color: 'var(--text-dim)' }}><Search size={22} /></button>
                 <button style={{ background: 'none', border: 'none', color: 'var(--text-dim)' }}><Bell size={22} /></button>
-                <button style={{ background: 'none', border: 'none', color: 'var(--text-dim)' }}><Settings size={22} /></button>
+                <button
+                    onClick={() => { setEditingSoulId(currentSoul?.id ?? null); setShowSoulEditor(true); }}
+                    title="Chỉnh sửa gia sư đang hiển thị"
+                    style={{ background: 'none', border: 'none', color: 'var(--text-dim)', cursor: 'pointer' }}
+                  >
+                    <Settings size={22} />
+                  </button>
               </div>
             </header>
 
@@ -778,6 +998,8 @@ export default function WebPage() {
                           )}
                         </div>
 
+                        {webSearchState && <WebSearchSources state={webSearchState} />}
+
                         {assistantText && (
                           <div style={{ fontSize: '15px', lineHeight: 1.6, color: 'var(--text-main)', marginTop: '12px' }}>
                             <MarkdownRenderer content={assistantText} />
@@ -805,6 +1027,12 @@ export default function WebPage() {
           )}
         </div>
       )}
+      <SoulEditorModal
+        isOpen={showSoulEditor}
+        editingId={editingSoulId}
+        onClose={() => setShowSoulEditor(false)}
+        onSaved={() => { loadSouls(); }}
+      />
     </>
   );
 }

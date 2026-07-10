@@ -5,7 +5,6 @@ import { MessageCircle, Send, X, Loader2, ChevronDown } from 'lucide-react';
 import MermaidRenderer from '@/components/chat/MermaidRenderer';
 import MarkdownRenderer from '@/components/chat/MarkdownRenderer';
 import { aiService } from '@/services/ai.service';
-import { SOUL_TEMPLATES } from '@/lib/agents/templates';
 
 interface ChatMessage {
   id: number;
@@ -64,7 +63,7 @@ export default function GuidedCard({ point, soulId }: GuidedCardProps) {
         body: JSON.stringify({
           messages: payloadMessages,
           mode: 'chat',
-          soulId: soulId || SOUL_TEMPLATES[0].id,
+          soulId: soulId || 'socratic',
           cardContext
         }),
         signal: controller.signal
