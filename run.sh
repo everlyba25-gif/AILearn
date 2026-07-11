@@ -31,8 +31,7 @@ start_poledoc() {
   fi
 
   cd "$SCRIPT_DIR/backend"
-  . venv/bin/activate
-  nohup uvicorn server:app --host 0.0.0.0 --port "$POLEDOC_PORT" > /tmp/ailearn-poledoc.log 2>&1 &
+  nohup "$SCRIPT_DIR/backend/venv/bin/uvicorn" server:app --host 0.0.0.0 --port "$POLEDOC_PORT" > /tmp/ailearn-poledoc.log 2>&1 &
   echo $! > "$POLEDOC_PID_FILE"
   cd "$SCRIPT_DIR"
   echo "   Poledoc started (PID $(cat "$POLEDOC_PID_FILE"))"

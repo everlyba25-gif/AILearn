@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
+import { Capacitor } from '@capacitor/core';
 import Link from 'next/link';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Sparkles, User, Bell, Menu, Copy, RefreshCw, Trash2, ChevronDown, ChevronUp, Check, CheckCircle2 } from 'lucide-react';
@@ -9,7 +10,16 @@ import ChatInput from '@/components/chat/ChatInput';
 import MathAnimator from '@/components/workspace/MathAnimator';
 import TutorBotSidebar from '@/components/workspace/TutorBotSidebar';
 import MarkdownRenderer from '@/components/chat/MarkdownRenderer';
-import { SOUL_TEMPLATES } from '@/lib/agents/templates';
+import WebSearchSources, { WebSearchState } from '@/components/chat/WebSearchSources';
+import DeepSolveFlow from '@/components/chat/DeepSolveFlow';
+import type { DeepSolveResult } from '@/services/deep-solve.service';
+
+interface SoulSummary {
+  id: string;
+  name: string;
+  avatar?: string;
+  description?: string;
+}
 
 interface Message {
   id: number;
@@ -30,7 +40,8 @@ interface ChatSession {
 export default function Home() {
   const [mode, setMode] = useState('chat');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-  const [currentSoul, setCurrentSoul] = useState(SOUL_TEMPLATES[0]);
+  const [souls, setSouls] = useState<SoulSummary[]>([]);
+  const [currentSoulId, setCurrentSoulId] = useState<string | null>(null);
   
   // Database active session state
   const [currentSessionId, setCurrentSessionId] = useState<number | null>(null);
@@ -47,10 +58,37 @@ export default function Home() {
   // Copy state feedback
   const [copiedId, setCopiedId] = useState<number | null>(null);
 
+  // Deep Solve streaming state (4-step pipeline + citations)
+  const [deepSolveResult, setDeepSolveResult] = useState<Partial<DeepSolveResult> | null>(null);
+  const [deepSolveActiveStep, setDeepSolveActiveStep] = useState<number>(-1);
+
   // Collapsible thinking states for previous assistant messages
   const [isThinkingExpanded, setIsThinkingExpanded] = useState<Record<number, boolean>>({});
   const [isStreamingThinkingExpanded, setIsStreamingThinkingExpanded] = useState(true);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+
+  // Web search state (drives the Sources panel above the assistant bubble)
+  const [webSearchState, setWebSearchState] = useState<WebSearchState | null>(null);
+  const pendingWebSearchRef = useRef<{ query: string } | null>(null);
+
+  useEffect(() => {
+    const loadSouls = async () => {
+      try {
+        const res = await fetch('/api/souls');
+        if (res.ok) {
+          const data = (await res.json()) as SoulSummary[];
+          setSouls(data);
+          if (!currentSoulId && data.length > 0) setCurrentSoulId(data[0].id);
+        }
+      } catch (err) {
+        console.error('Failed to load souls:', err);
+      }
+    };
+    loadSouls();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const currentSoul: SoulSummary | undefined =
+    souls.find((s) => s.id === currentSoulId) ?? souls[0];
 
   const getDefaultGreeting = (targetMode: string): Message[] => {
     switch(targetMode) {
@@ -60,8 +98,10 @@ export default function Home() {
         return [{ id: 1, role: 'assistant', content: 'Bạn muốn làm trắc nghiệm kiểm tra kiến thức về chủ đề gì?' }];
       case 'research': 
         return [{ id: 1, role: 'assistant', content: 'Nhập chủ đề bạn muốn phân tích sâu hoặc lập báo cáo nghiên cứu.' }];
-      case 'animator': 
+      case 'animator':
         return [{ id: 1, role: 'assistant', content: 'Tôi sẽ giúp bạn vẽ đồ thị và minh họa các chuyển động. Nhập công thức hoặc hàm số để vẽ.' }];
+      case 'deep-solve':
+        return [{ id: 1, role: 'assistant', content: 'Nhập một bài toán khó, tôi sẽ giải qua quy trình Deep Solve: Lập kế hoạch → Điều tra → Giải quyết → Xác minh. Mỗi bước đều đính kèm nguồn trích dẫn.' }];
       default: 
         return [{ id: 1, role: 'assistant', content: 'Chào mừng bạn đến với AILearn! 👋 Tôi là Gia sư AI cá nhân của bạn. Hôm nay chúng ta sẽ ôn luyện kiến thức gì nào?' }];
     }
@@ -88,6 +128,8 @@ export default function Home() {
   const handleNewSession = () => {
     setCurrentSessionId(null);
     setMessages(getDefaultGreeting(mode));
+    setDeepSolveResult(null);
+    setDeepSolveActiveStep(-1);
   };
 
   // Load message history of a selected session
@@ -184,6 +226,9 @@ export default function Home() {
     setAbortController(controller);
 
     try {
+      if (mode === 'deep-solve') {
+        await runDeepSolveStream(content, activeSessionId, controller.signal);
+      } else {
       const res = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -225,14 +270,17 @@ export default function Home() {
               const parsed = JSON.parse(dataStr);
               if (parsed.token) {
                 streamedResponse += parsed.token;
-                
+
+                // Detect a web_search intent block emitted by the LLM.
+                handleWebSearchIntent(streamedResponse);
+
                 // Real-time parsing of <think> tags
                 let thinking = '';
-                let cleanContent = streamedResponse;
+                let cleanContent = stripWebSearchBlock(streamedResponse);
                 const thinkMatch = streamedResponse.match(/<think>([\s\S]*?)(<\/think>|$)/);
                 if (thinkMatch) {
                   thinking = thinkMatch[1];
-                  cleanContent = streamedResponse.replace(/<think>[\s\S]*?(<\/think>|$)/, '').trim();
+                  cleanContent = stripWebSearchBlock(streamedResponse).replace(/<think>[\s\S]*?(<\/think>|$)/, '').trim();
                 }
                 setThinkingText(thinking);
                 setAssistantText(cleanContent);
@@ -244,9 +292,22 @@ export default function Home() {
         }
       }
 
-      // Re-load messages from DB to synchronize actual database IDs and state
-      if (activeSessionId) {
-        await handleLoadSession(activeSessionId);
+      // If the LLM requested a web search, perform it and run a follow-up pass.
+      const pending = pendingWebSearchRef.current;
+      if (pending) {
+        pendingWebSearchRef.current = null;
+        await runWebSearchFollowUp(
+          pending.query,
+          updatedMessages,
+          controller.signal,
+          { projectId, documentId, topicId, activeSessionId, soulId: currentSoul?.id }
+        );
+      } else {
+        // Re-load messages from DB to synchronize actual database IDs and state
+        if (activeSessionId) {
+          await handleLoadSession(activeSessionId);
+        }
+      }
       }
     } catch (err: any) {
       if (err.name === 'AbortError') {
@@ -272,6 +333,213 @@ export default function Home() {
     navigator.clipboard.writeText(text);
     setCopiedId(id);
     setTimeout(() => setCopiedId(null), 2000);
+  };
+
+  // ─── Web search helpers ──────────────────────────────────────────────────────
+
+  const WEB_SEARCH_RE = /```web_search\s*(\{[\s\S]*?\})\s*```/;
+
+  const stripWebSearchBlock = (text: string): string => text.replace(WEB_SEARCH_RE, '').trim();
+
+  /**
+   * Detect a web_search intent block in the streamed response and remember the
+   * query so we can run the search once the stream finishes. Only the first
+   * block is honored per turn.
+   */
+  const handleWebSearchIntent = (text: string) => {
+    if (pendingWebSearchRef.current) return;
+    const match = text.match(WEB_SEARCH_RE);
+    if (!match) return;
+    try {
+      const data = JSON.parse(match[1]);
+      const query = (data.query || '').toString().trim();
+      if (query) {
+        pendingWebSearchRef.current = { query };
+        setWebSearchState({ query, status: 'loading', results: [] });
+      }
+    } catch {
+      /* ignore malformed block */
+    }
+  };
+
+  /**
+   * Perform the web search via /api/web-search, then stream a follow-up chat
+   * pass with the retrieved web context inlined (so the LLM can answer with
+   * citations). Updates the same assistant bubble.
+   */
+  const runWebSearchFollowUp = async (
+    query: string,
+    baseMessages: Message[],
+    signal?: AbortSignal,
+    ctx?: { projectId?: number | null; documentId?: number | null; topicId?: number | null; activeSessionId?: number | null; soulId?: string | null }
+  ) => {
+    let searchResults: WebSearchState['results'] = [];
+    let webContext = '';
+
+    try {
+      const res = await fetch('/api/web-search', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          query,
+          platform: Capacitor.isNativePlatform() ? 'mobile' : 'web',
+        }),
+        signal,
+      });
+      if (res.ok) {
+        const data = await res.json();
+        searchResults = (data.results || []).map((r: any) => ({
+          title: r.title || r.url,
+          url: r.url,
+          snippet: r.snippet,
+        }));
+        const contents = (data.contents || []).filter((c: any) => c.content);
+        webContext = contents
+          .map((c: any) => `### Nguồn: ${c.title || c.url}\n${c.url}\n\n${c.content}`)
+          .join('\n\n---\n\n');
+      }
+    } catch (err) {
+      console.error('[web-search] follow-up search failed:', err);
+    }
+
+    setWebSearchState(
+      searchResults.length > 0
+        ? { query, status: 'done', results: searchResults, contentsCount: webContext ? 1 : 0 }
+        : { query, status: 'done', results: [] }
+    );
+
+    // Build the follow-up prompt: original history + a hidden user message with
+    // the web results, asking the LLM to answer with citations.
+    const followUpMessages = [
+      ...baseMessages,
+      { role: 'user', content: `[KẾT QUẢ WEB TRẢ VỀ TỪ TRUY VẤN: "${query}"]\n${webContext}\n\nHãy trả lời câu hỏi của người dùng dựa trên kết quả web trên, kèm theo trích dẫn nguồn dạng [tiêu đề](url). Nếu không có thông tin phù hợp, hãy nói rõ.` } as any,
+    ];
+
+    try {
+      const res = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: followUpMessages,
+          mode,
+          soulId: ctx?.soulId ?? currentSoul?.id,
+          projectId: ctx?.projectId ?? null,
+          documentId: ctx?.documentId ?? null,
+          topicId: ctx?.topicId ?? null,
+          sessionId: ctx?.activeSessionId ?? null,
+        }),
+        signal,
+      });
+
+      if (!res.ok) throw new Error('Follow-up stream failed');
+      const reader = res.body?.getReader();
+      const decoder = new TextDecoder('utf-8');
+      if (!reader) return;
+
+      let buffer = '';
+      let streamed = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+        for (const line of lines) {
+          const cleaned = line.trim();
+          if (!cleaned || !cleaned.startsWith('data: ')) continue;
+          try {
+            const parsed = JSON.parse(cleaned.slice(6));
+            if (parsed.token) {
+              streamed += parsed.token;
+              const clean = streamed.replace(/<think>[\s\S]*?(<\/think>|$)/, '').trim();
+              setAssistantText(clean);
+            }
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+    } catch (err: any) {
+      if (err?.name !== 'AbortError') {
+        console.error('[web-search] follow-up chat failed:', err);
+      }
+    } finally {
+      if (ctx?.activeSessionId) {
+        await handleLoadSession(ctx.activeSessionId);
+      }
+    }
+  };
+
+  /**
+   * Drive the Deep Solve streaming flow:
+   * - reset the 4-step UI state
+   * - POST to /api/deep-solve
+   * - accumulate each completed step (with citations) into state
+   */
+  const runDeepSolveStream = async (
+    problem: string,
+    activeSessionId: number | null,
+    signal: AbortSignal
+  ) => {
+    setDeepSolveResult(null);
+    setDeepSolveActiveStep(0);
+
+    const res = await fetch('/api/deep-solve', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        problem,
+        mode: 'deep-solve',
+        sessionId: activeSessionId,
+      }),
+      signal,
+    });
+
+    if (!res.ok) throw new Error('Deep Solve stream failed');
+
+    const reader = res.body?.getReader();
+    const decoder = new TextDecoder('utf-8');
+    if (!reader) return;
+
+    let buffer = '';
+    let accumulated: Partial<DeepSolveResult> = {};
+    const stepIndex: Record<string, number> = {
+      plan: 0,
+      investigate: 1,
+      solve: 2,
+      verify: 3,
+    };
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+
+      for (const line of lines) {
+        const cleaned = line.trim();
+        if (!cleaned || !cleaned.startsWith('data: ')) continue;
+
+        try {
+          const parsed = JSON.parse(cleaned.slice(6));
+          if (parsed.step) {
+            const step = parsed.step;
+            accumulated = { ...accumulated, [step.step]: step };
+            setDeepSolveResult({ ...accumulated });
+            setDeepSolveActiveStep(stepIndex[step.step] + 1);
+          }
+        } catch {
+          // Ignore partial parses
+        }
+      }
+    }
+
+    setDeepSolveActiveStep(-1);
+    if (activeSessionId) {
+      await handleLoadSession(activeSessionId);
+    }
   };
 
   // Delete Q&A pair (user message & assistant message)
@@ -306,10 +574,10 @@ export default function Home() {
 
   return (
     <>
-      <TutorBotSidebar 
-        isOpen={isSidebarOpen} 
-        onClose={() => setIsSidebarOpen(false)} 
-        onSelect={(id) => setCurrentSoul(SOUL_TEMPLATES.find(s => s.id === id) || SOUL_TEMPLATES[0])}
+      <TutorBotSidebar
+        isOpen={isSidebarOpen}
+        onClose={() => setIsSidebarOpen(false)}
+        onSelect={(id) => setCurrentSoulId(id)}
       />
 
       <header className="glass" style={{
@@ -338,10 +606,10 @@ export default function Home() {
             justifyContent: 'center',
             fontSize: '20px'
           }}>
-            {currentSoul.avatar}
+            {currentSoul?.avatar || '🧑‍🏫'}
           </div>
           <div>
-            <h1 style={{ fontSize: '15px', fontWeight: 700 }}>{currentSoul.name}</h1>
+            <h1 style={{ fontSize: '15px', fontWeight: 700 }}>{currentSoul?.name || 'Gia sư AI'}</h1>
             <p style={{ fontSize: '10px', color: 'var(--text-dim)' }}>Gia sư Trực tuyến</p>
           </div>
         </div>
@@ -359,6 +627,20 @@ export default function Home() {
             style={{ background: 'none', border: 'none', color: 'var(--accent)', display: 'flex', alignItems: 'center', fontSize: '12px', fontWeight: 600, textDecoration: 'none' }}
           >
             📚 Học dẫn dắt
+          </Link>
+          <Link
+            href="/co-writer"
+            title="Đồng sáng tác"
+            style={{ background: 'none', border: 'none', color: 'var(--accent)', display: 'flex', alignItems: 'center', fontSize: '12px', fontWeight: 600, textDecoration: 'none' }}
+          >
+            ✍️ Đồng sáng tác
+          </Link>
+          <Link
+            href="/living-book"
+            title="Sách tương tác"
+            style={{ background: 'none', border: 'none', color: 'var(--accent)', display: 'flex', alignItems: 'center', fontSize: '12px', fontWeight: 600, textDecoration: 'none' }}
+          >
+            📖 Sách tương tác
           </Link>
           <button style={{ background: 'none', border: 'none', color: 'var(--text-dim)' }}><Bell size={20}/></button>
           <button style={{ background: 'none', border: 'none', color: 'var(--text-dim)' }}><User size={20}/></button>
@@ -462,6 +744,11 @@ export default function Home() {
 
           {/* Chat Messages History */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '24px', marginTop: '12px' }}>
+            {/* Deep Solve 4-step cycle UI (Task 6) */}
+            {mode === 'deep-solve' && (
+              <DeepSolveFlow result={deepSolveResult} activeStep={deepSolveActiveStep} />
+            )}
+
             <AnimatePresence>
               {messages.map((m, idx) => {
                 const isUser = m.role === 'user';
@@ -677,6 +964,9 @@ export default function Home() {
                         </div>
                       )}
                     </div>
+
+                    {/* Web search sources panel (shown when the LLM triggered a search) */}
+                    {webSearchState && <WebSearchSources state={webSearchState} />}
 
                     {/* Streaming Assistant reply content */}
                     {assistantText && (
