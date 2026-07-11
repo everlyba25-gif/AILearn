@@ -3,6 +3,7 @@ import {
   CoWriterStorage,
   type FsBackend,
   type CoWriterDoc,
+  type CoWriterOp,
 } from './co-writer-storage.service';
 
 /** Minimal in-memory fs backend so the storage service is fully testable. */
@@ -159,5 +160,56 @@ describe('CoWriterStorage (Task 1)', () => {
     expect(Object.keys(doc).sort()).toEqual(
       ['content', 'created_at', 'id', 'title', 'updated_at'].sort(),
     );
+  });
+});
+
+describe('CoWriterStorage.history (item #4)', () => {
+  let storage: CoWriterStorage;
+
+  beforeEach(() => {
+    storage = new CoWriterStorage('/data/co-writer', makeMemFs());
+  });
+
+  const op = (over: Partial<CoWriterOp> = {}): CoWriterOp => ({
+    operation_id: 'op1',
+    doc_id: null,
+    action: 'rewrite',
+    source: null,
+    instruction: null,
+    original: 'orig',
+    edited: 'edited',
+    created_at: '2026-01-01T00:00:00.000Z',
+    ...over,
+  });
+
+  it('history() is empty before any operation', async () => {
+    expect(await storage.history()).toEqual([]);
+  });
+
+  it('recordOperation() then history() returns the op newest-first', async () => {
+    await storage.recordOperation(op({ operation_id: 'a', created_at: '2026-01-01T00:00:00.000Z' }));
+    await storage.recordOperation(op({ operation_id: 'b', created_at: '2026-02-01T00:00:00.000Z' }));
+    const ops = await storage.history();
+    expect(ops.map((o) => o.operation_id)).toEqual(['b', 'a']);
+  });
+
+  it('history(docId) filters by document', async () => {
+    await storage.recordOperation(op({ operation_id: 'a', doc_id: 'doc1' }));
+    await storage.recordOperation(op({ operation_id: 'b', doc_id: 'doc2' }));
+    const ops = await storage.history('doc1');
+    expect(ops.map((o) => o.operation_id)).toEqual(['a']);
+  });
+
+  it('recordOperation() is fail-soft on a throwing backend', async () => {
+    const boom = {
+      ...makeMemFs(),
+      writeFile: async () => {
+        throw new Error('disk full');
+      },
+    };
+    const fragile = new CoWriterStorage('/data/co-writer', boom);
+    // Should not throw; history stays empty.
+    await expect(fragile.recordOperation(op())).resolves.toBeUndefined();
+    expect(await fragile.history()).toEqual([]);
   });
 });

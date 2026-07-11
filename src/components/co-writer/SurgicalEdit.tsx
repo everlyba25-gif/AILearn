@@ -18,6 +18,8 @@ interface SurgicalEditProps {
   sourceText: string;
   /** Full current document content (for diff context). */
   currentContent: string;
+  /** Document id, passed through to tag the operation in history (item #4). */
+  docId?: string;
   /** Called with the accepted edited text (already replaced into content by parent). */
   onAccept: (editedText: string) => void;
   /** Called when the user rejects the suggestion. */
@@ -25,20 +27,22 @@ interface SurgicalEditProps {
 }
 
 /**
- * Surgical editing: select text -> choose an action -> stream the edit from the
- * EditAgent API -> show a word-level diff (green additions / red removals) ->
- * accept (replace) or reject (keep original). Non-destructive: the parent keeps
- * the original until accept.
+ * Surgical editing: select text -> (optionally) give a free-form instruction ->
+ * choose an action -> stream the edit from the EditAgent API -> show a word-level
+ * diff (green additions / red removals) -> accept (replace) or reject (keep
+ * original). Non-destructive: the parent keeps the original until accept.
  */
 export function SurgicalEdit({
   sourceText,
   currentContent,
+  docId,
   onAccept,
   onReject,
 }: SurgicalEditProps) {
   const [phase, setPhase] = useState<Phase>('idle');
   const [edited, setEdited] = useState('');
   const [error, setError] = useState('');
+  const [instruction, setInstruction] = useState('');
 
   const run = async (action: EditAction) => {
     if (!sourceText) return;
@@ -47,9 +51,17 @@ export function SurgicalEdit({
     setEdited('');
     try {
       const { coWriterClient } = await import('@/lib/co-writer-client');
-      await coWriterClient.edit({ text: sourceText, action }, (chunk) => {
-        setEdited((prev) => prev + chunk);
-      });
+      await coWriterClient.edit(
+        {
+          text: sourceText,
+          action,
+          instruction: instruction.trim() || undefined,
+          docId,
+        },
+        (chunk) => {
+          setEdited((prev) => prev + chunk);
+        },
+      );
       setPhase('preview');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Edit failed');
@@ -67,20 +79,36 @@ export function SurgicalEdit({
 
   if (phase === 'idle') {
     return (
-      <div style={{ display: 'flex', gap: '6px', marginBottom: '12px', flexWrap: 'wrap' }}>
-        {ACTIONS.map((a) => (
-          <button
-            key={a.id}
-            onClick={() => run(a.id)}
-            className="glass"
-            style={btnStyle}
-          >
-            {a.label}
-          </button>
-        ))}
-        <span style={{ fontSize: '11px', color: 'var(--text-dim)', alignSelf: 'center' }}>
-          “{sourceText.slice(0, 28)}…”
-        </span>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '12px' }}>
+        <input
+          value={instruction}
+          onChange={(e) => setInstruction(e.target.value)}
+          placeholder="Hướng dẫn tuỳ chọn (vd: viết theo giọng trang trọng hơn)"
+          style={{
+            background: 'var(--bg)',
+            border: '1px solid var(--border-glass)',
+            borderRadius: '8px',
+            padding: '6px 10px',
+            color: 'var(--text)',
+            fontSize: '12px',
+            outline: 'none',
+          }}
+        />
+        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+          {ACTIONS.map((a) => (
+            <button
+              key={a.id}
+              onClick={() => run(a.id)}
+              className="glass"
+              style={btnStyle}
+            >
+              {a.label}
+            </button>
+          ))}
+          <span style={{ fontSize: '11px', color: 'var(--text-dim)', alignSelf: 'center' }}>
+            “{sourceText.slice(0, 28)}…”
+          </span>
+        </div>
       </div>
     );
   }
