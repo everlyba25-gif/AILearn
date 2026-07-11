@@ -47,9 +47,16 @@ export const coWriterClient = {
   async remove(id: string): Promise<void> {
     await fetch(`/api/co-writer/documents/${id}`, { method: 'DELETE' });
   },
-  /** Stream an edit operation; `onChunk` receives each incremental edited_text. */
+  /** Stream an edit operation; `onChunk` receives the cleaned edited_text. */
   async edit(
-    params: { text: string; action: EditAction; instruction?: string; source?: 'rag' | 'web' },
+    params: {
+      text: string;
+      action: EditAction;
+      instruction?: string;
+      source?: 'rag' | 'web';
+      projectId?: number;
+      documentIds?: number[];
+    },
     onChunk: (editedText: string) => void,
   ): Promise<{ operation_id: string }> {
     const res = await fetch('/api/co-writer/edit', {
