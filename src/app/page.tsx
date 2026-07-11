@@ -635,6 +635,13 @@ export default function Home() {
           >
             ✍️ Đồng sáng tác
           </Link>
+          <Link
+            href="/living-book"
+            title="Sách tương tác"
+            style={{ background: 'none', border: 'none', color: 'var(--accent)', display: 'flex', alignItems: 'center', fontSize: '12px', fontWeight: 600, textDecoration: 'none' }}
+          >
+            📖 Sách tương tác
+          </Link>
           <button style={{ background: 'none', border: 'none', color: 'var(--text-dim)' }}><Bell size={20}/></button>
           <button style={{ background: 'none', border: 'none', color: 'var(--text-dim)' }}><User size={20}/></button>
         </div>

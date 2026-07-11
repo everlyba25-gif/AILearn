@@ -33,6 +33,9 @@ scratch/
 *.tar.gz
 *.zip
 
+# Runtime storage (living-book manifests, co-writer docs, etc.)
+data/
+
 # Log files
 npm-debug.log*
 yarn-debug.log*
