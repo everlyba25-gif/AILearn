@@ -53,6 +53,14 @@ describe('mergeMemory', () => {
     expect(merged).toEqual(base);
   });
 
+  it('detects no actual changes when delta only contains duplicate elements', () => {
+    const merged = mergeMemory(base, {
+      profile: { learning_styles_add: ['visual'] }
+    });
+    expect(merged).toEqual(base);
+    expect(JSON.stringify(merged) === JSON.stringify(base)).toBe(true);
+  });
+
   it('keeps the latest development note', () => {
     const merged = mergeMemory(base, { summary: { development_note: 'now comfortable with limits' } });
     expect(merged.summary.development).toBe('now comfortable with limits');

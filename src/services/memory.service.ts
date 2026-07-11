@@ -88,8 +88,12 @@ trả về JSON hợp lệ (không markdown, không giải thích) theo schema:
     "knowledge_map_add": ["..."]
   }
 }
-Chỉ điền các trường có thông tin MỚI. Nếu không có gì mới, trả {} (rỗng).
-NULL nghĩa là không chắc chắn, giữ nguyên giá trị cũ.`;
+
+[QUY TẮC BẮT BUỘC]:
+1. Chỉ điền các trường có thông tin MỚI CHƯA CÓ trong JSON memory HIỆN TẠI.
+2. Hãy đối chiếu kỹ với sở thích/mục tiêu hiện tại để gộp hoặc bổ sung, tránh đưa vào thông tin trùng lặp hoặc mâu thuẫn ngữ nghĩa (ví dụ: nếu đã có "thích học bằng ví dụ" thì không thêm "muốn có ví dụ").
+3. Nếu không có gì mới, trả {} (rỗng).
+4. NULL nghĩa là không chắc chắn, giữ nguyên giá trị cũ.`;
 
 // ─── Pure helpers (unit-testable, no DB / no network) ────────────────────────
 
@@ -249,6 +253,10 @@ ${conversationText}
     }
 
     const merged = mergeMemory(prev, delta);
+    if (JSON.stringify(merged) === JSON.stringify(prev)) {
+      // No actual changes to store.
+      return;
+    }
 
     await pool.query(
       `INSERT INTO user_memory (user_id, data, updated_at)

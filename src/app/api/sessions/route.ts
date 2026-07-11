@@ -4,20 +4,21 @@ import pool from '@/lib/db';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-// GET /api/sessions?mode=...
+// GET /api/sessions
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const mode = searchParams.get('mode');
 
-  if (!mode) {
-    return NextResponse.json({ error: 'Mode is required' }, { status: 400 });
-  }
-
   try {
-    const { rows } = await pool.query(
-      'SELECT id, title, mode, project_id, document_id, created_at FROM tutor_sessions WHERE mode = $1 ORDER BY updated_at DESC',
-      [mode]
-    );
+    let queryText = 'SELECT id, title, mode, project_id, document_id, created_at FROM tutor_sessions ORDER BY updated_at DESC';
+    let queryParams: any[] = [];
+    
+    if (mode && mode !== 'all') {
+      queryText = 'SELECT id, title, mode, project_id, document_id, created_at FROM tutor_sessions WHERE mode = $1 ORDER BY updated_at DESC';
+      queryParams = [mode];
+    }
+
+    const { rows } = await pool.query(queryText, queryParams);
     return NextResponse.json(rows);
   } catch (error: any) {
     console.error('[GET Sessions Error]', error);

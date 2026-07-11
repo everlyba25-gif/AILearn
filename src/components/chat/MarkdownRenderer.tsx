@@ -120,16 +120,8 @@ export default function MarkdownRenderer({ content, onSwitchMode }: MarkdownRend
             }
 
             if (!inline && lang === 'mode_suggestion') {
-              try {
-                const data = JSON.parse(codeContent);
-                return <IntentMismatchCard
-                  suggestedMode={data.suggestedMode}
-                  reason={data.reason}
-                  onSwitch={(mode) => onSwitchMode?.(mode)}
-                />;
-              } catch (e) {
-                return null;
-              }
+              // Suppressed in unified mode since routing is done automatically on the backend
+              return null;
             }
 
             if (!inline && lang === 'web_search') {

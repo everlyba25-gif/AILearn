@@ -32,9 +32,9 @@ afterAll(() => {
 describe('Soul Files module', () => {
   it('auto-seeds the 3 default souls with required fields', () => {
     const souls = ensureSeeded();
-    expect(souls.length).toBe(3);
+    expect(souls.length).toBe(4);
     const ids = souls.map((s) => s.id).sort();
-    expect(ids).toEqual(['motivator', 'socratic', 'visualizer']);
+    expect(ids).toEqual(['deepthink', 'motivator', 'socratic', 'visualizer']);
     for (const s of souls) {
       expect(typeof s.id).toBe('string');
       expect(typeof s.name).toBe('string');
@@ -46,7 +46,7 @@ describe('Soul Files module', () => {
 
   it('seeding is idempotent (does not duplicate)', () => {
     ensureSeeded();
-    expect(listSouls().length).toBe(3);
+    expect(listSouls().length).toBe(4);
   });
 
   it('creating a new soul file makes it appear in the loaded list', () => {
@@ -67,12 +67,12 @@ describe('Soul Files module', () => {
   });
 
   it('getSoul returns the right soul and resolveSoul falls back to first', () => {
-    expect(getSoul('socratic')?.name).toBe('Gia sư Chuyên sâu');
-    expect(resolveSoul('socratic').id).toBe('socratic');
+    expect(getSoul('deepthink')?.name).toBe('Gia sư Chuyên sâu');
+    expect(resolveSoul('deepthink').id).toBe('deepthink');
     // Unknown id falls back to first seeded soul.
-    expect(resolveSoul('does-not-exist').id).toBe('motivator');
+    expect(resolveSoul('does-not-exist').id).toBe('deepthink');
     // null id also falls back to first seeded soul.
-    expect(resolveSoul(null).id).toBe('motivator');
+    expect(resolveSoul(null).id).toBe('deepthink');
   });
 
   it('deleting a soul removes its config and its isolated memory file', () => {
@@ -87,7 +87,7 @@ describe('Soul Files module', () => {
 
   it('duplicate create throws', () => {
     expect(() =>
-      createSoul({ id: 'socratic', name: 'dup', system_prompt: 'x' })
+      createSoul({ id: 'deepthink', name: 'dup', system_prompt: 'x' })
     ).toThrow();
   });
 });
@@ -132,7 +132,7 @@ Nội dung mô tả bằng Markdown.`;
 
   it('seeded souls are stored as .md and expose raw markdown', () => {
     ensureSeeded();
-    for (const id of ['socratic', 'visualizer', 'motivator']) {
+    for (const id of ['deepthink', 'socratic', 'visualizer', 'motivator']) {
       expect(fs.existsSync(path.join(getSoulsDir(), `${id}.md`))).toBe(true);
       const raw = getSoulMarkdown(id);
       expect(raw).toBeDefined();

@@ -3,6 +3,7 @@ import { aiServerService } from '@/services/ai.service.server';
 import { poledocService } from '@/services/poledoc.service';
 import pool from '@/lib/db';
 import { updateUserMemory } from '@/services/memory.service';
+import { routeIntent } from '@/services/agent/intent-router';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -12,6 +13,12 @@ export async function POST(req: NextRequest) {
     const { messages, mode, soulId, projectId, documentId, topicId, sessionId, cardContext } = await req.json();
 
     const lastMessage = messages[messages.length - 1]?.content || '';
+
+    // Automatically route intent if mode is auto, chat or not specified
+    let activeMode = mode;
+    if (!mode || mode === 'auto' || mode === 'chat') {
+      activeMode = await routeIntent(lastMessage, messages || []);
+    }
 
     // 1. Fetch RAG Context if projectId is present
     let ragContext = '';
@@ -91,7 +98,7 @@ export async function POST(req: NextRequest) {
     // 3. Obtain LLM stream
     const llmStream = await aiServerService.chatWithTutorStream(
       dbHistory,
-      mode,
+      activeMode,
       soulId,
       false, // isPrivate
       ragContext,
@@ -141,14 +148,14 @@ export async function POST(req: NextRequest) {
                   `User: ${lastMessage}`,
                   `Assistant: ${cleanContent}`,
                 ].join('\n\n');
-                await updateUserMemory(1, exchange, mode, soulId);
+                await updateUserMemory(1, exchange, activeMode, soulId);
               } catch (memErr) {
                 console.warn('[Memory] end-of-session update skipped:', memErr);
               }
             }
           }
 
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ done: true, fullText: fullResponse })}\n\n`));
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ done: true, fullText: fullResponse, mode: activeMode })}\n\n`));
           controller.close();
         } catch (err: any) {
           console.error('[Stream Processing Error]', err);

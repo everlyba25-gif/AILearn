@@ -168,11 +168,59 @@ export default function WebPage() {
     }
   };
 
-  const handleStop = () => {
+  const handleStop = async () => {
     if (abortController) {
       abortController.abort();
       setIsLoading(false);
       setAbortController(null);
+
+      // Trigger Answer-Now fast-path synthesis if there is a partial response
+      if (assistantText.trim()) {
+        const originalMessage = messages[messages.length - 1]?.content || '';
+        setIsLoading(true);
+        try {
+          const res = await fetch('/api/chat', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              messages: messages,
+              mode: 'chat',
+              soulId: currentSoul?.id ?? '',
+              sessionId: currentSessionId,
+              cardContext: `[KẾT QUẢ TRUNG GIAN DO NGƯỜI DÙNG CẮT NGANG]\nYêu cầu gốc: ${originalMessage}\nKết quả một phần đã sinh ra: ${assistantText}\n\nHãy tổng hợp nhanh câu trả lời tốt nhất dựa trên phần kết quả này.`
+            })
+          });
+          if (res.ok) {
+            const reader = res.body?.getReader();
+            const decoder = new TextDecoder('utf-8');
+            if (!reader) return;
+            setAssistantText(''); // clear to stream the fast-path answer
+            let buffer = '';
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              buffer += decoder.decode(value, { stream: true });
+              const lines = buffer.split('\n');
+              buffer = lines.pop() || '';
+              for (const line of lines) {
+                const cleaned = line.trim();
+                if (cleaned.startsWith('data: ')) {
+                  try {
+                    const parsed = JSON.parse(cleaned.slice(6));
+                    if (parsed.token) {
+                      setAssistantText(prev => prev + parsed.token);
+                    }
+                  } catch (e) {}
+                }
+              }
+            }
+          }
+        } catch (err) {
+          console.error('Answer-Now synthesis failed:', err);
+        } finally {
+          setIsLoading(false);
+        }
+      }
     }
   };
 
@@ -683,12 +731,26 @@ export default function WebPage() {
           <main className="web-main" style={{ position: 'relative' }}>
             <header style={{ padding: '20px 32px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-glass)' }}>
               <div>
-                <h1 style={{ fontSize: '20px', fontWeight: 700 }}>{currentSoul?.name ?? 'Gia sư AI'} Workspace</h1>
-                <p style={{ fontSize: '12px', color: 'var(--text-dim)' }}>Đang nghiên cứu: Cơ bản về giải tích...</p>
+                <h1 style={{ fontSize: '20px', fontWeight: 700, margin: 0 }}>{currentSoul?.name ?? 'Gia sư AI'}</h1>
+                <p style={{ fontSize: '12px', color: 'var(--text-dim)', margin: '4px 0 0' }}>{currentSoul?.description || 'Học tập tương tác và chuyên sâu'}</p>
               </div>
-              <div style={{ display: 'flex', gap: '20px' }}>
+              <div style={{ display: 'flex', gap: '20px', alignItems: 'center' }}>
                 <button style={{ background: 'none', border: 'none', color: 'var(--text-dim)' }}><Search size={22} /></button>
                 <button style={{ background: 'none', border: 'none', color: 'var(--text-dim)' }}><Bell size={22} /></button>
+                <button
+                  onClick={() => setShowHistory(prev => !prev)}
+                  title="Lịch sử trò chuyện"
+                  style={{ background: 'none', border: 'none', color: 'var(--text-dim)', cursor: 'pointer', display: 'flex', alignItems: 'center' }}
+                >
+                  <Menu size={22} />
+                </button>
+                <button
+                  onClick={handleNewSession}
+                  title="Tạo phiên mới"
+                  style={{ background: 'none', border: 'none', color: 'var(--text-dim)', cursor: 'pointer', display: 'flex', alignItems: 'center' }}
+                >
+                  <Plus size={22} />
+                </button>
                 <button
                     onClick={() => { setEditingSoulId(currentSoul?.id ?? null); setShowSoulEditor(true); }}
                     title="Chỉnh sửa gia sư đang hiển thị"
@@ -707,13 +769,6 @@ export default function WebPage() {
                 position: 'relative'
               }}
             >
-              {/* Custom ModeSelector with History and New Session callbacks */}
-              <ModeSelector 
-                currentMode={mode} 
-                setMode={setMode} 
-                onHistoryClick={() => setShowHistory(prev => !prev)}
-                onNewSessionClick={handleNewSession}
-              />
 
               {/* History Dropdown Menu Overlay */}
               <AnimatePresence>

@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Capacitor } from '@capacitor/core';
 import Link from 'next/link';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Sparkles, User, Bell, Menu, Copy, RefreshCw, Trash2, ChevronDown, ChevronUp, Check, CheckCircle2 } from 'lucide-react';
+import { Sparkles, User, Bell, Menu, Copy, RefreshCw, Trash2, ChevronDown, ChevronUp, Check, CheckCircle2, Plus } from 'lucide-react';
 import ModeSelector from '@/components/chat/ModeSelector';
 import ChatInput from '@/components/chat/ChatInput';
 import MathAnimator from '@/components/workspace/MathAnimator';
@@ -169,11 +169,59 @@ export default function Home() {
   };
 
   // Stop/Abort current stream
-  const handleStop = () => {
+  const handleStop = async () => {
     if (abortController) {
       abortController.abort();
       setIsLoading(false);
       setAbortController(null);
+
+      // Trigger Answer-Now fast-path synthesis if there is a partial response
+      if (assistantText.trim()) {
+        const originalMessage = messages[messages.length - 1]?.content || '';
+        setIsLoading(true);
+        try {
+          const res = await fetch('/api/chat', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              messages: messages,
+              mode: 'chat',
+              soulId: currentSoul?.id ?? '',
+              sessionId: currentSessionId,
+              cardContext: `[KẾT QUẢ TRUNG GIAN DO NGƯỜI DÙNG CẮT NGANG]\nYêu cầu gốc: ${originalMessage}\nKết quả một phần đã sinh ra: ${assistantText}\n\nHãy tổng hợp nhanh câu trả lời tốt nhất dựa trên phần kết quả này.`
+            })
+          });
+          if (res.ok) {
+            const reader = res.body?.getReader();
+            const decoder = new TextDecoder('utf-8');
+            if (!reader) return;
+            setAssistantText(''); // clear to stream the fast-path answer
+            let buffer = '';
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              buffer += decoder.decode(value, { stream: true });
+              const lines = buffer.split('\n');
+              buffer = lines.pop() || '';
+              for (const line of lines) {
+                const cleaned = line.trim();
+                if (cleaned.startsWith('data: ')) {
+                  try {
+                    const parsed = JSON.parse(cleaned.slice(6));
+                    if (parsed.token) {
+                      setAssistantText(prev => prev + parsed.token);
+                    }
+                  } catch (e) {}
+                }
+              }
+            }
+          }
+        } catch (err) {
+          console.error('Answer-Now synthesis failed:', err);
+        } finally {
+          setIsLoading(false);
+        }
+      }
     }
   };
 
@@ -642,18 +690,26 @@ export default function Home() {
           >
             📖 Sách tương tác
           </Link>
+          <button
+            onClick={() => setShowHistory(prev => !prev)}
+            title="Lịch sử trò chuyện"
+            style={{ background: 'none', border: 'none', color: 'var(--text-dim)', cursor: 'pointer' }}
+          >
+            <Menu size={20}/>
+          </button>
+          <button
+            onClick={handleNewSession}
+            title="Tạo phiên mới"
+            style={{ background: 'none', border: 'none', color: 'var(--text-dim)', cursor: 'pointer' }}
+          >
+            <Plus size={20}/>
+          </button>
           <button style={{ background: 'none', border: 'none', color: 'var(--text-dim)' }}><Bell size={20}/></button>
           <button style={{ background: 'none', border: 'none', color: 'var(--text-dim)' }}><User size={20}/></button>
         </div>
       </header>
 
       <main className="scroll-area" style={{ position: 'relative' }}>
-        <ModeSelector 
-          currentMode={mode} 
-          setMode={setMode} 
-          onHistoryClick={() => setShowHistory(prev => !prev)}
-          onNewSessionClick={handleNewSession}
-        />
 
         {/* History Dropdown Menu Overlay */}
         <AnimatePresence>

@@ -63,7 +63,7 @@ export default function GuidedCard({ point, soulId }: GuidedCardProps) {
         body: JSON.stringify({
           messages: payloadMessages,
           mode: 'chat',
-          soulId: soulId || 'socratic',
+          soulId: soulId || 'deepthink',
           cardContext
         }),
         signal: controller.signal

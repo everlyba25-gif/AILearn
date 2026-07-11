@@ -37,11 +37,12 @@ async function buildSystemPrompt(soulId: string, mode: string): Promise<string> 
     const profileParts: string[] = [
       `- Trình độ: ${mem.profile.knowledge_level}`,
     ];
-    if (mem.profile.goals.length) profileParts.push(`- Mục tiêu: ${mem.profile.goals.join(', ')}`);
-    if (mem.profile.preferences.length) profileParts.push(`- Sở thích: ${mem.profile.preferences.join(', ')}`);
-    if (mem.profile.learning_styles.length) profileParts.push(`- Phong cách học: ${mem.profile.learning_styles.join(', ')}`);
+    const limitArray = (arr: string[]) => arr.slice(-10);
+    if (mem.profile.goals.length) profileParts.push(`- Mục tiêu: ${limitArray(mem.profile.goals).join(', ')}`);
+    if (mem.profile.preferences.length) profileParts.push(`- Sở thích: ${limitArray(mem.profile.preferences).join(', ')}`);
+    if (mem.profile.learning_styles.length) profileParts.push(`- Phong cách học: ${limitArray(mem.profile.learning_styles).join(', ')}`);
     const knowledgeMap = mem.summary.knowledge_map.length
-      ? mem.summary.knowledge_map.join(', ')
+      ? limitArray(mem.summary.knowledge_map).join(', ')
       : '(chưa có)';
     memoryBlock = `
 [TRÍ NHỚ NGƯỜI HỌC]
