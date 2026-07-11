@@ -31,6 +31,18 @@ export interface CoWriterDocPreview {
   updated_at: string;
 }
 
+/** A recorded edit operation (item #4 — operation history). */
+export interface CoWriterOp {
+  operation_id: string;
+  doc_id: string | null;
+  action: 'rewrite' | 'shorten' | 'expand' | 'none';
+  source: 'rag' | 'web' | null;
+  instruction: string | null;
+  original: string;
+  edited: string;
+  created_at: string;
+}
+
 /** fs-like backend (subset used by the storage service). */
 export interface FsBackend {
   mkdir(dir: string, opts: { recursive: boolean }): Promise<void>;
@@ -175,6 +187,44 @@ export class CoWriterStorage {
     // Ensure the bytes hit disk before the rename makes them visible.
     if (this.fs.fsyncFile) await this.fs.fsyncFile(tmp).catch(() => {});
     await this.fs.rename(tmp, target);
+  }
+
+  // ─── Operation history (item #4) ───────────────────────────────────────────
+
+  private historyPath(): string {
+    return path.join(this.root, 'history.json');
+  }
+
+  private async readHistory(): Promise<CoWriterOp[]> {
+    try {
+      const raw = await this.fs.readFile(this.historyPath(), 'utf8');
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as CoWriterOp[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** Record a completed edit operation (fail-soft: any error is swallowed). */
+  async recordOperation(op: CoWriterOp): Promise<void> {
+    try {
+      const all = await this.readHistory();
+      all.push(op);
+      const tmp = `${this.historyPath()}.${process.pid}.tmp`;
+      await this.fs.mkdir(this.root, { recursive: true });
+      await this.fs.writeFile(tmp, JSON.stringify(all, null, 2));
+      if (this.fs.fsyncFile) await this.fs.fsyncFile(tmp).catch(() => {});
+      await this.fs.rename(tmp, this.historyPath());
+    } catch {
+      // History is best-effort; never fail an edit because of it.
+    }
+  }
+
+  /** List operations newest-first, optionally filtered by document id. */
+  async history(docId?: string): Promise<CoWriterOp[]> {
+    const all = await this.readHistory();
+    const filtered = docId ? all.filter((o) => o.doc_id === docId) : all;
+    return filtered.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
   }
 }
 

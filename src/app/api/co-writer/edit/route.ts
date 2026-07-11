@@ -27,6 +27,7 @@ import { NextRequest } from 'next/server';
 import { ai } from '@/lib/ai/ai-adapter';
 import { poledocService } from '@/services/poledoc.service';
 import { runWebSearch } from '@/services/web-search.service';
+import { coWriterStorage, type CoWriterOp } from '@/services/co-writer-storage.service';
 import { randomUUID } from 'crypto';
 
 export const runtime = 'nodejs';
@@ -43,6 +44,8 @@ export interface EditRequest {
   /** Optional document filter for RAG grounding. */
   documentIds?: number[];
   kb_name?: string;
+  /** Optional document id to tag the operation in history (item #4). */
+  docId?: string;
 }
 
 const ACTION_GUIDANCE: Record<EditAction, string> = {
@@ -145,7 +148,7 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  const { text, instruction, action, source, projectId, documentIds, kb_name } = body as EditRequest;
+  const { text, instruction, action, source, projectId, documentIds, kb_name, docId } = body as EditRequest;
   if (typeof text !== 'string' || !text.trim()) {
     return new Response(JSON.stringify({ error: '`text` is required' }), {
       status: 400,
@@ -187,7 +190,22 @@ export async function POST(req: NextRequest) {
           full += value;
         }
 
-        send({ edited_text: stripMarkdownFence(full) });
+        const edited = stripMarkdownFence(full);
+        send({ edited_text: edited });
+
+        // Record the operation for history (item #4). Fail-soft inside storage.
+        const op: CoWriterOp = {
+          operation_id,
+          doc_id: docId ?? null,
+          action,
+          source: source ?? null,
+          instruction: instruction ?? null,
+          original: text,
+          edited,
+          created_at: new Date().toISOString(),
+        };
+        await coWriterStorage.recordOperation(op);
+
         send({ operation_id, done: true });
       } catch (err) {
         send({ error: err instanceof Error ? err.message : 'Edit failed' });

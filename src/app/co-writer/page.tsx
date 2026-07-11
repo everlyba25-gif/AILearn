@@ -8,6 +8,7 @@ import '@milkdown/crepe/theme/nord.css';
 import { coWriterClient } from '@/lib/co-writer-client';
 import type { CoWriterDocPreview } from '@/services/co-writer-storage.service';
 import { SurgicalEdit } from '@/components/co-writer/SurgicalEdit';
+import { AutoMarkedText } from '@/components/co-writer/AutoMarkedText';
 import { useUndoRedo } from '@/lib/use-undo-redo';
 
 interface DocMeta {
@@ -53,6 +54,8 @@ export default function CoWriterPage() {
   const [selectedText, setSelectedText] = useState('');
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState('');
+  const [markedText, setMarkedText] = useState('');
+  const [isAutoMarking, setIsAutoMarking] = useState(false);
 
   const { state, set: setHistory, undo, redo, canUndo, canRedo } = useUndoRedo('');
 
@@ -72,6 +75,7 @@ export default function CoWriterPage() {
       setActiveId(doc.id);
       setTitle(doc.title);
       setContent(doc.content);
+      setMarkedText('');
       setHistory(doc.content);
     },
     [setHistory],
@@ -103,6 +107,45 @@ export default function CoWriterPage() {
       setHistory(md);
     },
     [setHistory],
+  );
+
+  const applyAutoMark = useCallback(async () => {
+    if (!content.trim() || isAutoMarking) return;
+    setIsAutoMarking(true);
+    setStatus('Đang đánh dấu...');
+    try {
+      const res = await fetch('/api/co-writer/automark', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: content }),
+      });
+      if (!res.ok) throw new Error('Failed to auto-mark');
+      const data = await res.json();
+      if (data.marked_text) {
+        setMarkedText(data.marked_text);
+        setStatus('Đã đánh dấu ✓');
+      }
+    } catch (e) {
+      setStatus('Đánh dấu thất bại');
+    } finally {
+      setIsAutoMarking(false);
+      setTimeout(() => setStatus(''), 1500);
+    }
+  }, [content, isAutoMarking]);
+
+  const deleteDoc = useCallback(
+    async (id: string) => {
+      await coWriterClient.remove(id);
+      if (activeId === id) {
+        setActiveId(null);
+        setContent('');
+        setTitle('Untitled draft');
+        setHistory('');
+        setMarkedText('');
+      }
+      await refreshList();
+    },
+    [activeId, refreshList, setHistory],
   );
 
   const exportMarkdown = useCallback(() => {
@@ -153,6 +196,13 @@ export default function CoWriterPage() {
             >
               <div style={{ fontWeight: 600, fontSize: '13px' }}>{d.title}</div>
               <div style={{ fontSize: '11px', opacity: 0.7 }}>{d.preview.slice(0, 40)}</div>
+              <button
+                onClick={(e) => { e.stopPropagation(); deleteDoc(d.id); }}
+                title="Xóa tài liệu"
+                style={{ ...btnStyle, marginTop: '4px', background: 'transparent', color: 'var(--danger, #e5484d)', border: '1px solid var(--danger, #e5484d)' }}
+              >
+                🗑 Xóa
+              </button>
             </button>
           ))}
         </aside>
@@ -191,6 +241,14 @@ export default function CoWriterPage() {
             <button onClick={exportMarkdown} style={btnStyle} title="Export Markdown">
               ⬇ Export
             </button>
+            <button
+              onClick={applyAutoMark}
+              disabled={isAutoMarking || !content.trim()}
+              style={btnStyle}
+              title="Tự động đánh dấu tài liệu"
+            >
+              🎨 Auto Mark
+            </button>
             <button onClick={save} disabled={saving} style={{ ...btnStyle, background: 'var(--accent)', color: 'white' }}>
               {saving ? '…' : 'Lưu'}
             </button>
@@ -225,6 +283,7 @@ export default function CoWriterPage() {
               <SurgicalEdit
                 sourceText={selectedText}
                 currentContent={state}
+                docId={activeId ?? undefined}
                 onAccept={(edited) => {
                   // Replace the first occurrence of the selected text with the edit.
                   if (selectedText && content.includes(selectedText)) {
@@ -237,11 +296,15 @@ export default function CoWriterPage() {
                 }}
                 onReject={() => setSelectedText('')}
               />
-              <div
-                className="markdown-body"
-                style={{ padding: '8px 4px' }}
-                dangerouslySetInnerHTML={{ __html: renderPreview(content) }}
-              />
+              {markedText ? (
+                <AutoMarkedText html={markedText} />
+              ) : (
+                <div
+                  className="markdown-body"
+                  style={{ padding: '8px 4px' }}
+                  dangerouslySetInnerHTML={{ __html: renderPreview(content) }}
+                />
+              )}
             </div>
           </div>
         </main>

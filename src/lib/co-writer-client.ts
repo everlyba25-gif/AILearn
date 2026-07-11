@@ -3,7 +3,7 @@
  * Isomorphic-safe: only used in the browser (the page is a client component).
  */
 
-import type { CoWriterDoc, CoWriterDocPreview } from '@/services/co-writer-storage.service';
+import type { CoWriterDoc, CoWriterDocPreview, CoWriterOp } from '@/services/co-writer-storage.service';
 import type { EditAction } from '@/app/api/co-writer/edit/route';
 
 async function json<T>(res: Response): Promise<T> {
@@ -47,6 +47,11 @@ export const coWriterClient = {
   async remove(id: string): Promise<void> {
     await fetch(`/api/co-writer/documents/${id}`, { method: 'DELETE' });
   },
+  async history(docId?: string): Promise<CoWriterOp[]> {
+    const url = docId ? `/api/co-writer/history?docId=${encodeURIComponent(docId)}` : '/api/co-writer/history';
+    const { operations } = await json<{ operations: CoWriterOp[] }>(await fetch(url));
+    return operations;
+  },
   /** Stream an edit operation; `onChunk` receives the cleaned edited_text. */
   async edit(
     params: {
@@ -56,6 +61,7 @@ export const coWriterClient = {
       source?: 'rag' | 'web';
       projectId?: number;
       documentIds?: number[];
+      docId?: string;
     },
     onChunk: (editedText: string) => void,
   ): Promise<{ operation_id: string }> {

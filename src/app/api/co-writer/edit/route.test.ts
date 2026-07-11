@@ -5,6 +5,7 @@ import { ReadableStream } from 'stream/web';
 const mockQuery = vi.fn();
 const mockWebSearch = vi.fn();
 const mockGenerateStream = vi.fn();
+const mockRecordOperation = vi.fn();
 
 vi.mock('@/services/poledoc.service', () => ({
   poledocService: { query: (...args: any[]) => mockQuery(...args) },
@@ -14,6 +15,9 @@ vi.mock('@/services/web-search.service', () => ({
 }));
 vi.mock('@/lib/ai/ai-adapter', () => ({
   ai: { generateStream: (...args: any[]) => mockGenerateStream(...args) },
+}));
+vi.mock('@/services/co-writer-storage.service', () => ({
+  coWriterStorage: { recordOperation: (...args: any[]) => mockRecordOperation(...args) },
 }));
 
 const { buildEditSystemPrompt, stripMarkdownFence, POST } = await import('./route');
@@ -52,6 +56,7 @@ async function readSSE(res: Response): Promise<any[]> {
 beforeEach(() => {
   vi.clearAllMocks();
   mockGenerateStream.mockResolvedValue(strStream(['The edited passage.']));
+  mockRecordOperation.mockResolvedValue(undefined);
 });
 
 describe('buildEditSystemPrompt (EditAgent Task 2)', () => {
@@ -197,5 +202,28 @@ describe('POST /api/co-writer/edit', () => {
     const res = await POST(new NextRequest('http://x/api/co-writer/edit', { method: 'POST', body: JSON.stringify({ text: 'orig', action: 'rewrite', source: 'rag' }) }));
     await readSSE(res);
     expect(mockQuery).not.toHaveBeenCalled();
+  });
+
+  it('#4 records the operation (with instruction + docId) after a plain edit', async () => {
+    mockGenerateStream.mockResolvedValue(strStream(['Final text.']));
+    const res = await POST(new NextRequest('http://x/api/co-writer/edit', { method: 'POST', body: JSON.stringify({ text: 'orig', action: 'expand', instruction: 'add examples', docId: 'doc9' }) }));
+    const events = await readSSE(res);
+    expect(events.some((e) => e.operation_id)).toBe(true);
+
+    expect(mockRecordOperation).toHaveBeenCalledTimes(1);
+    const op = mockRecordOperation.mock.calls[0][0];
+    expect(op.original).toBe('orig');
+    expect(op.edited).toBe('Final text.');
+    expect(op.action).toBe('expand');
+    expect(op.instruction).toBe('add examples');
+    expect(op.doc_id).toBe('doc9');
+  });
+
+  it('#4 records a doc_id of null when none is provided', async () => {
+    mockGenerateStream.mockResolvedValue(strStream(['x']));
+    const res = await POST(new NextRequest('http://x/api/co-writer/edit', { method: 'POST', body: JSON.stringify({ text: 'orig', action: 'rewrite' }) }));
+    await readSSE(res);
+    const op = mockRecordOperation.mock.calls[0][0];
+    expect(op.doc_id).toBeNull();
   });
 });
