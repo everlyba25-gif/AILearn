@@ -43,6 +43,7 @@ export function SurgicalEdit({
   const [edited, setEdited] = useState('');
   const [error, setError] = useState('');
   const [instruction, setInstruction] = useState('');
+  const [source, setSource] = useState<'none' | 'rag' | 'web'>('none');
 
   const run = async (action: EditAction) => {
     if (!sourceText) return;
@@ -57,6 +58,8 @@ export function SurgicalEdit({
           action,
           instruction: instruction.trim() || undefined,
           docId,
+          source: source === 'none' ? undefined : source,
+          projectId: source === 'rag' ? 1 : undefined,
         },
         (chunk) => {
           setEdited((prev) => prev + chunk);
@@ -94,6 +97,29 @@ export function SurgicalEdit({
             outline: 'none',
           }}
         />
+
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', margin: '4px 0' }}>
+          <span style={{ fontSize: '11px', color: 'var(--text-dim)' }}>Tham chiếu nguồn:</span>
+          <select
+            value={source}
+            onChange={(e) => setSource(e.target.value as any)}
+            style={{
+              padding: '4px 8px',
+              borderRadius: '6px',
+              border: '1px solid var(--border-glass)',
+              background: 'var(--bg-glass)',
+              color: 'var(--text)',
+              fontSize: '11px',
+              outline: 'none',
+              cursor: 'pointer',
+            }}
+          >
+            <option value="none">Không dùng</option>
+            <option value="rag">📚 Tri thức (RAG)</option>
+            <option value="web">🌐 Tìm kiếm Web</option>
+          </select>
+        </div>
+
         <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
           {ACTIONS.map((a) => (
             <button
@@ -128,7 +154,6 @@ export function SurgicalEdit({
     );
   }
 
-  // preview
   return (
     <div style={{ ...boxStyle, display: 'block' }}>
       <div style={{ fontSize: '12px', fontWeight: 600, marginBottom: '6px' }}>Xem trước thay đổi</div>
@@ -142,7 +167,14 @@ export function SurgicalEdit({
           <div dangerouslySetInnerHTML={{ __html: renderWordDiff(sourceText, edited).edited }} />
         </div>
       </div>
-      <div style={{ display: 'flex', gap: '8px', marginTop: '8px' }}>
+
+      {source !== 'none' && (
+        <div style={{ marginTop: '10px', fontSize: '11px', color: 'var(--text-dim)', background: 'rgba(255, 255, 255, 0.02)', padding: '6px 8px', borderRadius: '6px' }}>
+          ℹ️ Grounded using: <strong style={{ color: 'var(--text)' }}>{source === 'rag' ? '📚 Project Knowledge Base' : '🌐 Web Search'}</strong>
+        </div>
+      )}
+
+      <div style={{ display: 'flex', gap: '8px', marginTop: '12px' }}>
         <button
           onClick={() => {
             onAccept(edited);
@@ -204,5 +236,3 @@ const paneLabel: React.CSSProperties = {
   textTransform: 'uppercase',
   letterSpacing: '0.04em',
 };
-
-/** Word-level diff: mark removed words (red) and added words (green). */

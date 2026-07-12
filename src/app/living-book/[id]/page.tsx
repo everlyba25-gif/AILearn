@@ -6,8 +6,10 @@ import Link from 'next/link';
 import { Send, Loader2 } from 'lucide-react';
 import BlockRenderer from '@/components/living-book/BlockRenderer';
 import MermaidRenderer from '@/components/chat/MermaidRenderer';
-import type { Book } from '@/services/living-book/book.models';
+import type { Book, CoverageResult } from '@/services/living-book/book.models';
 import { conceptGraphToMermaid } from '@/services/living-book/spine.synthesizer';
+import SpineEditor from '@/components/book/SpineEditor';
+import BookHealthBanner from '@/components/book/BookHealthBanner';
 
 interface ChatMessage {
   id: number;
@@ -24,6 +26,7 @@ export default function BookReader() {
   const [activeChapter, setActiveChapter] = useState(0);
   const [activePageId, setActivePageId] = useState<string | null>(null);
   const [compiling, setCompiling] = useState(false);
+  const [coverage, setCoverage] = useState<CoverageResult[]>([]);
 
   // Per-page chat state (context-limited to the active page).
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -38,6 +41,11 @@ export default function BookReader() {
       setBook(data.book);
       const firstChapter = data.book.spine.chapters[0];
       if (firstChapter) setActivePageId(firstChapter.page_ids[0] ?? null);
+    }
+    const covRes = await fetch(`/api/living-book/${bookId}/coverage`);
+    if (covRes.ok) {
+      const covData = await covRes.json();
+      setCoverage(covData.coverage ?? []);
     }
   };
 
@@ -67,6 +75,59 @@ export default function BookReader() {
       }
     } finally {
       setCompiling(false);
+    }
+  };
+
+  const handleConfirmSpine = async (updatedSpine: any) => {
+    setCompiling(true);
+    try {
+      const saveRes = await fetch(`/api/living-book/${bookId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ spine: updatedSpine }),
+      });
+      if (!saveRes.ok) throw new Error('Failed to update spine');
+      const savedData = await saveRes.json();
+      setBook(savedData.book);
+
+      // Start compilation queue
+      await fetch(`/api/living-book/${bookId}/confirm`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ priorityPage: activePageId ?? undefined }),
+      });
+
+      // Poll until the active page is ready.
+      for (let i = 0; i < 20; i++) {
+        await new Promise((r) => setTimeout(r, 500));
+        const res = await fetch(`/api/living-book/${bookId}`);
+        if (res.ok) {
+          const data = await res.json();
+          setBook(data.book);
+          const page = data.book.pages.find((p: any) => p.id === activePageId);
+          if (page && page.status === 'ready') break;
+        }
+      }
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setCompiling(false);
+    }
+  };
+
+  const handleNodeClick = (nodeId: string) => {
+    if (!book) return;
+    const cleanId = nodeId.toLowerCase().trim();
+    const matchedChIndex = book.spine.chapters.findIndex(
+      (c) => c.id.toLowerCase().includes(cleanId) || c.title.toLowerCase().includes(cleanId)
+    );
+    if (matchedChIndex !== -1) {
+      setActiveChapter(matchedChIndex);
+      const ch = book.spine.chapters[matchedChIndex];
+      if (ch.page_ids.length > 0) {
+        setActivePageId(ch.page_ids[0]);
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   };
 
@@ -183,10 +244,13 @@ export default function BookReader() {
 
       {/* Main: page content */}
       <main style={{ padding: '24px', overflowY: 'auto' }}>
-        {book.status === 'spine_ready' || !activePage ? (
+        <BookHealthBanner coverage={coverage} />
+        {book.status === 'spine_ready' ? (
+          <SpineEditor spine={book.spine} onConfirm={handleConfirmSpine} loading={compiling} />
+        ) : !activePage ? (
           <div style={{ textAlign: 'center', padding: '60px 20px' }}>
             <p style={{ color: 'var(--text-dim)', marginBottom: '16px' }}>
-              Sách đã sẵn sàng khung. Hãy biên soạn trang để có nội dung.
+              Trang này chưa được biên soạn.
             </p>
             <button
               onClick={startCompile}
@@ -210,7 +274,7 @@ export default function BookReader() {
         {book.spine.concept_graph.nodes.length > 0 && (
           <div style={{ marginTop: '32px' }}>
             <h3 style={{ fontSize: '16px', marginBottom: '8px' }}>Đồ thị khái niệm</h3>
-            <MermaidRenderer chart={conceptMermaid} />
+            <MermaidRenderer chart={conceptMermaid} onNodeClick={handleNodeClick} />
           </div>
         )}
       </main>

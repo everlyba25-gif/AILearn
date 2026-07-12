@@ -5,12 +5,12 @@ import mermaid from 'mermaid';
 
 interface MermaidRendererProps {
   chart: string;
+  onNodeClick?: (nodeId: string) => void;
 }
 
-export default function MermaidRenderer({ chart }: MermaidRendererProps) {
+export default function MermaidRenderer({ chart, onNodeClick }: MermaidRendererProps) {
   const [svg, setSvg] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     mermaid.initialize({
@@ -31,24 +31,16 @@ export default function MermaidRenderer({ chart }: MermaidRendererProps) {
 
   const sanitizeMermaid = (rawChart: string): string => {
     if (!rawChart) return '';
-    // Clean markdown blocks
     let clean = rawChart.replace(/```mermaid/g, '').replace(/```/g, '').trim();
 
-    // Regex to match nodeId[label], nodeId(label), nodeId([label]), nodeId[[label]]
-    // Group 1: nodeId
-    // Group 2: Open bracket style (e.g. [, (, ([, [[)
-    // Group 3: Label text
-    // Group 4: Close bracket style (e.g. ], ), )], ]])
     const nodeDefRegex = /\b([a-zA-Z0-9_-]+)\s*(\[|\[\[|\(|\(\[)\s*([^\]\)]+?)\s*(\]\]|\]|\)|\)\])/g;
 
     clean = clean.replace(nodeDefRegex, (match, nodeId, openBracket, label, closeBracket) => {
       const trimmedLabel = label.trim();
-      // If already quoted, leave it
       if (trimmedLabel.startsWith('"') && trimmedLabel.endsWith('"')) {
         return match;
       }
       
-      // Check for parentheses, commas, or math symbols
       const hasSpecialChars = /[(),∈∀∃<>={}]/.test(trimmedLabel);
       if (hasSpecialChars) {
         const escapedLabel = trimmedLabel.replace(/"/g, '\\"');
@@ -79,6 +71,30 @@ export default function MermaidRenderer({ chart }: MermaidRendererProps) {
     renderChart();
   }, [chart]);
 
+  const handleContainerClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!onNodeClick) return;
+
+    // Find the closest SVG node group
+    const nodeEl = (e.target as HTMLElement).closest('.node');
+    if (nodeEl) {
+      const idAttr = nodeEl.getAttribute('id');
+      if (idAttr) {
+        // e.g., "flowchart-dijkstra-48" -> "dijkstra"
+        const parts = idAttr.split('-');
+        if (parts.length >= 2) {
+          onNodeClick(parts[1]);
+          return;
+        }
+      }
+
+      // Fallback: look at label text
+      const labelEl = nodeEl.querySelector('.nodeLabel') || nodeEl;
+      if (labelEl && labelEl.textContent) {
+        onNodeClick(labelEl.textContent.trim());
+      }
+    }
+  };
+
   if (error) {
     return (
       <div style={{ 
@@ -97,6 +113,7 @@ export default function MermaidRenderer({ chart }: MermaidRendererProps) {
   return (
     <div 
       className="mermaid-container"
+      onClick={handleContainerClick}
       style={{ 
         background: 'rgba(0,0,0,0.03)', 
         padding: '20px', 
@@ -104,7 +121,8 @@ export default function MermaidRenderer({ chart }: MermaidRendererProps) {
         overflowX: 'auto',
         display: 'flex',
         justifyContent: 'center',
-        margin: '16px 0'
+        margin: '16px 0',
+        cursor: onNodeClick ? 'pointer' : 'default'
       }}
       dangerouslySetInnerHTML={{ __html: svg }}
     />

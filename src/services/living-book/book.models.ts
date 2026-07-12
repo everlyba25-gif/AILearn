@@ -131,3 +131,11 @@ export interface BookProposal {
   knowledge_bases: string[];
   language: string;
 }
+
+export interface CoverageResult {
+  chapterId: string;
+  chapterTitle: string;
+  coverageScore: number;
+  lowCoverage: boolean;
+  missingKeywords: string[];
+}

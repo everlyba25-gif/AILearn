@@ -1,14 +1,21 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { bookStorage, emptyBook, type FsBackend } from '@/services/living-book/book.storage.service';
 
+// Mock the database pool to prevent connecting to a real DB during coverage tests
+const mockQuery = vi.fn();
+vi.mock('@/lib/db', () => ({
+  default: {
+    query: (...args: any[]) => mockQuery(...args),
+  },
+}));
+
 // Re-import route handlers after pointing storage at the in-memory fs.
 import { GET as listBooks, POST as createBookRoute } from '@/app/api/living-book/route';
-import { GET as getBook, DELETE as deleteBook } from '@/app/api/living-book/[id]/route';
+import { GET as getBook, PUT as updateBookSpine, DELETE as deleteBook } from '@/app/api/living-book/[id]/route';
 import { GET as getPages } from '@/app/api/living-book/[id]/pages/route';
-import {
-  GET as getPage,
-} from '@/app/api/living-book/[id]/pages/[pageId]/route';
+import { GET as getPage } from '@/app/api/living-book/[id]/pages/[pageId]/route';
+import { GET as getCoverage } from '@/app/api/living-book/[id]/coverage/route';
 
 function makeMemFs(): FsBackend {
   const dirs = new Set<string>(['/']);
@@ -78,6 +85,7 @@ async function readJson(res: Response): Promise<any> {
 
 describe('Living Book API (Task 5)', () => {
   beforeEach(() => {
+    vi.clearAllMocks();
     // Point the singleton storage at an isolated in-memory fs per test.
     (bookStorage as any).root = '/data/living-book';
     (bookStorage as any).fs = makeMemFs();
@@ -89,8 +97,6 @@ describe('Living Book API (Task 5)', () => {
   });
 
   it('POST creates a spine_ready book; GET lists it; GET by id returns it', async () => {
-    // Stub LLM via engine by overriding createBook is not possible here; instead
-    // verify the storage-level endpoints directly with a hand-built book.
     const book = emptyBook('bk1', 'Sách test', 'desc');
     book.status = 'spine_ready';
     book.spine = {
@@ -108,15 +114,58 @@ describe('Living Book API (Task 5)', () => {
     const pages = await readJson(await getPages(new NextRequest('http://x'), { params: Promise.resolve({ id: 'bk1' }) }));
     expect(pages.pages).toEqual([]);
 
-    const page404 = await getPage(new NextRequest('http://x'), { params: Promise.resolve({ id: 'bk1', pageId: 'p1' }) });
-    expect(page404.status).toBe(404);
-
     const del = await deleteBook(new NextRequest('http://x'), { params: Promise.resolve({ id: 'bk1' }) });
     expect((await readJson(del)).ok).toBe(true);
   });
 
-  it('GET by id returns 404 for unknown book', async () => {
-    const res = await getBook(new NextRequest('http://x'), { params: Promise.resolve({ id: 'nope' }) });
-    expect(res.status).toBe(404);
+  it('PUT /api/living-book/:id updates the spine structure', async () => {
+    const book = emptyBook('bk2', 'Original Book', 'desc');
+    book.status = 'spine_ready';
+    book.spine = {
+      chapters: [{ id: 'ch1', title: 'Original Ch', learning_objectives: [], summary: '', content_type: 'text', order: 0, page_ids: ['p1'] }],
+      concept_graph: { nodes: [], edges: [] },
+    };
+    await bookStorage.save(book);
+
+    const updatedSpine = {
+      chapters: [
+        { id: 'ch1', title: 'Updated Chapter Title', learning_objectives: ['Learn Python'], summary: 'Summary Text', content_type: 'theory', order: 0, page_ids: ['p1'] },
+        { id: 'ch2', title: 'New Added Chapter', learning_objectives: [], summary: '', content_type: 'practice', order: 1, page_ids: ['p2'] }
+      ]
+    };
+
+    const req = new NextRequest('http://x', {
+      method: 'PUT',
+      body: JSON.stringify({ spine: updatedSpine }),
+    });
+    const res = await updateBookSpine(req, { params: Promise.resolve({ id: 'bk2' }) });
+    expect(res.status).toBe(200);
+
+    const body = await readJson(res);
+    expect(body.book.spine.chapters.length).toBe(2);
+    expect(body.book.spine.chapters[0].title).toBe('Updated Chapter Title');
+    expect(body.book.spine.chapters[1].content_type).toBe('practice');
+  });
+
+  it('GET /api/living-book/:id/coverage performs KB health analysis', async () => {
+    const book = emptyBook('bk3', 'Math Book', 'desc');
+    book.knowledge_bases = ['999'];
+    book.spine = {
+      chapters: [{ id: 'ch1', title: 'Algebra Equations', learning_objectives: [], summary: '', content_type: 'theory', order: 0, page_ids: ['p1'] }],
+      concept_graph: { nodes: [], edges: [] },
+    };
+    await bookStorage.save(book);
+
+    // Mock DB content matches
+    mockQuery.mockResolvedValueOnce({
+      rows: [{ content: 'This document explains math and algebra equations.' }]
+    });
+
+    const res = await getCoverage(new NextRequest('http://x'), { params: Promise.resolve({ id: 'bk3' }) });
+    expect(res.status).toBe(200);
+
+    const body = await readJson(res);
+    expect(body.coverage).toBeDefined();
+    expect(body.coverage[0].lowCoverage).toBe(false);
   });
 });

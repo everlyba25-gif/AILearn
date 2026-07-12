@@ -41,6 +41,11 @@ class Settings(BaseSettings):
     OCR_API_MODEL: str = Field(default="google/gemini-2.0-flash")
     OCR_API_URL: str = Field(default="https://openrouter.ai/api/v1")
 
+    DOC_PARSER_PROVIDER: str = Field(default="google")
+    DOC_PARSER_API_KEY: str = Field(default="")
+    DOC_PARSER_MODEL: str = Field(default="gemini-2.5-flash")
+    DOC_PARSER_BASE_URL: str = Field(default="https://generativelanguage.googleapis.com")
+
     API_KEY: str = Field(default="")
     API_KEY_HEADER: str = Field(default="X-API-Key")
     RATE_LIMIT_PER_MINUTE: int = Field(default=60)

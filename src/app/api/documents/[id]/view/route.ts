@@ -32,6 +32,12 @@ export async function GET(
     const convertOffice = url.searchParams.get('convert') === 'true';
 
     if (['.docx', '.xlsx', '.pptx'].includes(ext) || convertOffice) {
+      // Reuse already parsed content/markdown if available in the database
+      if (doc.content && doc.content.trim()) {
+        console.log(`[ViewRoute] Returning cached markdown content for document ID: ${docId}`);
+        return NextResponse.json({ markdown: doc.content });
+      }
+
       // 1. Try Gemini LLM-based parser first if API key is set
       const hasApiKey = !!process.env.DOC_PARSER_API_KEY;
       if (hasApiKey && (ext === '.pdf' || convertOffice)) {

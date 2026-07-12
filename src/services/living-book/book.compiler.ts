@@ -39,6 +39,26 @@ export async function compilePage(
     }
   }
 
+  // Generate bridge/transition text between blocks (Stage 4 bridge text)
+  const BRIDGE_SYSTEM_PROMPT = `You are the Bridge/Transition writer. Given a short summary/hint of the previous block and the next block, write 1-2 short sentences in Vietnamese that smoothly connect the two. Keep it natural like a textbook connection paragraph. Return ONLY the plain transition text. No headings, code fences, or JSON.`;
+
+  for (let i = 1; i < blocks.length; i++) {
+    const prevBlock = blocks[i - 1];
+    const nextBlock = blocks[i];
+    const prevDesc = (prevBlock.payload?.markdown as string) ?? (prevBlock.params?.markdown as string) ?? `Khối ${prevBlock.type}`;
+    const nextDesc = (nextBlock.payload?.markdown as string) ?? (nextBlock.params?.markdown as string) ?? `Khối ${nextBlock.type}`;
+    try {
+      const bridgePrompt = `Chương: ${chapter?.title ?? ''}\nKhối trước: ${prevDesc.slice(0, 100)}\nKhối sau: ${nextDesc.slice(0, 100)}\nViết câu chuyển tiếp:`;
+      const bridgeText = await llm(bridgePrompt, BRIDGE_SYSTEM_PROMPT);
+      if (bridgeText && bridgeText.trim()) {
+        nextBlock.payload = nextBlock.payload || {};
+        nextBlock.payload.bridge_text = bridgeText.trim();
+      }
+    } catch {
+      // fail-soft
+    }
+  }
+
   const page: Page = {
     id: pageSpec.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24) || `page-${chapterId}`,
     book_id: book.id,

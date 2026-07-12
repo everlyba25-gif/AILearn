@@ -1,9 +1,28 @@
-/**
- * Unit tests for the pure, DB/network-free helpers in memory.service.ts.
- * Only mergeMemory and parseExtract are imported — no DB, no LLM.
- */
-import { describe, it, expect } from 'vitest';
-import { mergeMemory, parseExtract, DEFAULT_MEMORY, type UserMemory } from './memory.service';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const mockQuery = vi.fn();
+const mockGenerate = vi.fn();
+
+vi.mock('../lib/db', () => ({
+  default: {
+    query: (...args: any[]) => mockQuery(...args),
+  },
+}));
+
+vi.mock('../lib/ai/ai-adapter', () => ({
+  ai: {
+    generate: (...args: any[]) => mockGenerate(...args),
+  },
+}));
+
+import {
+  mergeMemory,
+  parseExtract,
+  DEFAULT_MEMORY,
+  getUserMemory,
+  updateUserMemory,
+  type UserMemory
+} from './memory.service';
 
 const base: UserMemory = {
   profile: {
@@ -113,5 +132,112 @@ describe('parseExtract', () => {
   it('never throws on garbage input', () => {
     expect(() => parseExtract('### @@@ ~~~')).not.toThrow();
     expect(() => parseExtract('   ')).not.toThrow();
+  });
+});
+
+describe('getUserMemory & updateUserMemory (Database & LLM Flow)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('getUserMemory returns DEFAULT_MEMORY on empty DB result', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [] });
+    const memory = await getUserMemory(1);
+    expect(memory).toEqual(DEFAULT_MEMORY);
+    expect(mockQuery).toHaveBeenCalledWith(
+      'SELECT data FROM user_memory WHERE user_id = $1',
+      [1]
+    );
+  });
+
+  it('getUserMemory returns normalized memory for database rows with missing fields', async () => {
+    mockQuery.mockResolvedValueOnce({
+      rows: [{
+        data: {
+          profile: {
+            knowledge_level: 'intermediate',
+            // learning_styles is missing
+          }
+        }
+      }]
+    });
+    const memory = await getUserMemory(1);
+    expect(memory.profile.knowledge_level).toBe('intermediate');
+    expect(memory.profile.learning_styles).toEqual([]); // defaulted
+    expect(memory.summary.progress).toEqual([]); // defaulted
+  });
+
+  it('getUserMemory catches DB errors and returns DEFAULT_MEMORY (fail-soft)', async () => {
+    mockQuery.mockRejectedValueOnce(new Error('DB failure'));
+    const memory = await getUserMemory(1);
+    expect(memory).toEqual(DEFAULT_MEMORY);
+  });
+
+  it('updateUserMemory skips DB update if AI returns empty or invalid delta', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [] }); // getUserMemory returns DEFAULT_MEMORY
+    mockGenerate.mockResolvedValueOnce('{}'); // empty delta
+
+    await updateUserMemory(1, 'Hello', 'chat', 'socratic');
+
+    expect(mockGenerate).toHaveBeenCalled();
+    // getUserMemory is called, but no INSERT/UPDATE query is run
+    expect(mockQuery).toHaveBeenCalledTimes(1);
+  });
+
+  it('updateUserMemory skips DB update if merged memory is identical to previous memory', async () => {
+    // DB returns active goals
+    mockQuery.mockResolvedValueOnce({
+      rows: [{
+        data: {
+          profile: {
+            knowledge_level: 'beginner',
+            learning_styles: [],
+            goals: ['learn algebra'],
+            preferences: []
+          },
+          summary: {
+            progress: [],
+            development: '',
+            knowledge_map: []
+          }
+        }
+      }]
+    });
+    // AI returns duplicate goals_add
+    mockGenerate.mockResolvedValueOnce(JSON.stringify({
+      profile: {
+        goals_add: ['learn algebra']
+      }
+    }));
+
+    await updateUserMemory(1, 'Hello', 'chat', 'socratic');
+
+    // Should only query to get memory, and skip the insert query because there's no actual change
+    expect(mockQuery).toHaveBeenCalledTimes(1);
+  });
+
+  it('updateUserMemory updates DB when there are real changes in delta', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [] }); // default memory
+    mockGenerate.mockResolvedValueOnce(JSON.stringify({
+      profile: {
+        goals_add: ['learn calculus']
+      }
+    }));
+    mockQuery.mockResolvedValueOnce({ rows: [] }); // mock success for INSERT/UPDATE
+
+    await updateUserMemory(1, 'Hello', 'chat', 'socratic');
+
+    // Called once for select, once for insert
+    expect(mockQuery).toHaveBeenCalledTimes(2);
+    expect(mockQuery.mock.calls[1][0]).toContain('INSERT INTO user_memory');
+    expect(mockQuery.mock.calls[1][1][0]).toBe(1); // userId
+    const savedData = JSON.parse(mockQuery.mock.calls[1][1][1]);
+    expect(savedData.profile.goals).toEqual(['learn calculus']);
+  });
+
+  it('updateUserMemory is fail-soft and does not throw on exceptions', async () => {
+    mockQuery.mockRejectedValueOnce(new Error('Fatal DB failure'));
+
+    await expect(updateUserMemory(1, 'Hello', 'chat', 'socratic')).resolves.not.toThrow();
   });
 });
