@@ -1,0 +1,3 @@
+{
+  "install": "command -v pdftoppm >/dev/null 2>&1 || (sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq poppler-utils >/dev/null); npm ci --no-audit --no-fund && ([ -d backend/venv ] || python3 -m venv backend/venv) && backend/venv/bin/pip install -q --upgrade pip && backend/venv/bin/pip install -q ./poledoc-pkg fastapi uvicorn python-multipart greenlet \"psycopg[binary]\""
+}
